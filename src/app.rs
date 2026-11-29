@@ -504,9 +504,13 @@ impl eframe::App for AutoWriterApp {
                 ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
             }
         }
-        if self.update.install_armed {
+        if self.update.pending_install.is_some() && self.flow.is_busy() {
+            // Geri sayım/yazma sürerken kurulum bekler; Idle olunca devam eder.
+            self.update.view = UpdateView::Working("Kuruluyor… (yazma bitince)".into());
+        } else if self.update.install_armed {
             self.update.install_armed = false;
             if let Some(path) = self.update.pending_install.take() {
+                self.update.view = UpdateView::Working("Kuruluyor…".into());
                 self.install(path);
             }
         }
@@ -539,7 +543,9 @@ impl eframe::App for AutoWriterApp {
         if self.update.pending_install.is_some() {
             // "Kuruluyor…" bu karede çizildi; kurulum bir sonraki karede.
             self.update.install_armed = true;
-            ui.ctx().request_repaint();
+            if !self.flow.is_busy() {
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
