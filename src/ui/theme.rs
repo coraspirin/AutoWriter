@@ -1,6 +1,11 @@
 //! `styles.py` renklerinin egui karşılığı (yalnızca açık tema).
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Theme};
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
+    Theme,
+};
 
 pub const PRIMARY: Color32 = Color32::from_rgb(0x0f, 0x76, 0x6e);
 pub const BG: Color32 = Color32::from_rgb(0xee, 0xf4, 0xf3);
@@ -11,8 +16,8 @@ pub const DIVIDER: Color32 = Color32::from_rgb(0xdb, 0xe8, 0xe6);
 pub const MUTED: Color32 = Color32::from_rgb(0x6c, 0x84, 0x81);
 pub const DARK_TEXT: Color32 = Color32::from_rgb(0x48, 0x64, 0x63);
 pub const TEXT: Color32 = Color32::from_rgb(0x10, 0x2a, 0x2c);
-pub const SECTION: Color32 = Color32::from_rgb(0x23, 0x42, 0x44);
 pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
+pub const HOVER_FILL: Color32 = Color32::from_rgb(0xf4, 0xfb, 0xfa);
 pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xe4);
 
 /// "Güncelle" düğmesi (amber).
@@ -23,22 +28,61 @@ pub const UPDATE_BUSY_FILL: Color32 = Color32::from_rgb(0xfe, 0xf3, 0xc7);
 pub const UPDATE_BUSY_BORDER: Color32 = Color32::from_rgb(0xfc, 0xd3, 0x4d);
 pub const UPDATE_BUSY_TEXT: Color32 = Color32::from_rgb(0x92, 0x40, 0x0e);
 
+/// Yarı kalın (semibold) yazı ailesi; font yoksa normal Proportional'a düşer.
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+fn load_system_font(file: &str) -> Option<Arc<FontData>> {
+    let dir = std::env::var_os("WINDIR")?;
+    let path = std::path::Path::new(&dir).join("Fonts").join(file);
+    std::fs::read(path)
+        .ok()
+        .map(|b| Arc::new(FontData::from_owned(b)))
+}
+
+/// Segoe UI'yi (varsa) ilk Proportional font yapar; yoksa varsayılanlar kalır.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let mut semibold_chain: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(data) = load_system_font("segoeui.ttf") {
+        fonts.font_data.insert("segoeui".into(), data);
+        if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
+            list.insert(0, "segoeui".into());
+        }
+        semibold_chain.insert(0, "segoeui".into());
+    }
+    if let Some(data) = load_system_font("seguisb.ttf") {
+        fonts.font_data.insert("seguisb".into(), data);
+        semibold_chain.insert(0, "seguisb".into());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("semibold".into()), semibold_chain);
+    ctx.set_fonts(fonts);
+}
+
 pub fn apply(ctx: &egui::Context) {
+    install_fonts(ctx);
     ctx.set_theme(Theme::Light);
     ctx.style_mut_of(Theme::Light, |style| {
         style.text_styles = [
             (
                 TextStyle::Small,
-                FontId::new(12.0, FontFamily::Proportional),
+                FontId::new(12.5, FontFamily::Proportional),
             ),
-            (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
             (
                 TextStyle::Button,
-                FontId::new(15.0, FontFamily::Proportional),
+                FontId::new(14.0, FontFamily::Proportional),
             ),
             (
                 TextStyle::Heading,
-                FontId::new(20.0, FontFamily::Proportional),
+                FontId::new(17.0, FontFamily::Proportional),
             ),
             (
                 TextStyle::Monospace,
@@ -46,9 +90,9 @@ pub fn apply(ctx: &egui::Context) {
             ),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-        style.spacing.button_padding = egui::vec2(18.0, 10.0);
-        style.spacing.slider_width = 300.0;
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.button_padding = egui::vec2(12.0, 6.0);
+        style.spacing.slider_width = 160.0;
 
         let v = &mut style.visuals;
         v.override_text_color = Some(TEXT);
@@ -61,7 +105,7 @@ pub fn apply(ctx: &egui::Context) {
         v.selection.stroke = Stroke::new(2.0, PRIMARY);
         v.hyperlink_color = PRIMARY;
 
-        let radius = CornerRadius::same(12);
+        let radius = CornerRadius::same(8);
         let w = &mut v.widgets;
         w.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
         w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);

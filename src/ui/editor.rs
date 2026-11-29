@@ -2,16 +2,17 @@
 //! verilen modeli çizer ve kullanıcının istediği eylemleri döndürür.
 
 use eframe::egui::{
-    self, Align, Button, ComboBox, CornerRadius, Frame, Id, Layout, Margin, ProgressBar, RichText,
-    ScrollArea, Slider, Stroke, TextEdit, Ui,
+    self, Align, Button, Color32, ComboBox, CornerRadius, Frame, Id, Layout, Margin, ProgressBar,
+    RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
 };
 
-use super::theme;
+use super::{icons, theme};
 use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, TARGET_LAYOUTS, TYPE_CPS_MIN};
 use crate::settings::Settings;
 
 const TEXT_ID: &str = "editor_text";
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(132.0, 44.0);
+const BUTTON_HEIGHT: f32 = 34.0;
+const RADIUS: u8 = 8;
 
 const INDENT_TOOLTIP: &str = "Kod editörlerinin Enter sonrası eklediği otomatik girintiyi siler \
 (her satırda Shift+Home, Delete).\n\
@@ -59,53 +60,39 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
     let mut actions = Vec::new();
     Frame::NONE
         .fill(theme::BG)
-        .inner_margin(Margin::same(18))
+        .inner_margin(Margin::same(16))
         .show(ui, |ui| {
-            Frame::NONE
-                .fill(egui::Color32::from_rgb(0xf3, 0xf8, 0xf7))
-                .stroke(Stroke::new(1.0, egui::Color32::from_rgb(0xd3, 0xe3, 0xe1)))
-                .corner_radius(CornerRadius::same(22))
-                .inner_margin(Margin::same(20))
-                .show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    ui.spacing_mut().item_spacing.y = 16.0;
-                    header(ui, view.update, &mut actions);
-                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        footer(ui, view.status, view.busy, view.progress, &mut actions);
-                        speed_card(ui, view.settings, &mut actions);
-                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                            text_area(ui, view.text);
-                        });
-                    });
+            ui.set_min_size(ui.available_size());
+            ui.spacing_mut().item_spacing.y = 8.0;
+            header(ui, view.update, &mut actions);
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                footer(ui, view.status, view.busy, view.progress, &mut actions);
+                settings_strip(ui, view.settings, &mut actions);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    text_area(ui, view.text);
                 });
+            });
         });
     actions
 }
 
 fn header(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(
-                RichText::new("coraspirin")
-                    .size(20.0)
-                    .strong()
-                    .color(theme::PRIMARY),
-            );
-            ui.label(
-                RichText::new(format!("Auto Writer  v{APP_VERSION}"))
-                    .size(12.0)
-                    .color(theme::MUTED),
-            );
-        });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(
+            RichText::new("coraspirin")
+                .font(theme::semibold(17.0))
+                .color(theme::PRIMARY),
+        );
+        ui.label(
+            RichText::new(format!("Auto Writer  v{APP_VERSION}"))
+                .size(12.5)
+                .color(theme::MUTED),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let check = Button::new(RichText::new("🔄").size(16.0).color(theme::PRIMARY))
-                .min_size(egui::vec2(34.0, 34.0))
-                .corner_radius(CornerRadius::same(17));
             let enabled = *update != UpdateView::Checking;
-            if ui
-                .add_enabled(enabled, check)
+            if icon_button(ui, enabled, icons::refresh)
                 .on_hover_text("Güncellemeleri denetle")
                 .clicked()
             {
@@ -116,82 +103,164 @@ fn header(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
     });
 }
 
+/// Kare, kenarlıklı ikon düğmesi.
+fn icon_button(
+    ui: &mut Ui,
+    enabled: bool,
+    icon: fn(&egui::Painter, egui::Rect, Color32),
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), sense);
+    let hovered = enabled && response.hovered();
+    let fill = if hovered {
+        theme::HOVER_FILL
+    } else {
+        theme::CARD
+    };
+    let color = if enabled {
+        theme::PRIMARY
+    } else {
+        theme::MUTED
+    };
+    let border = if hovered {
+        theme::PRIMARY
+    } else {
+        theme::BORDER
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS),
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    icon(painter, icons::square(rect.center(), 16.0), color);
+    response
+}
+
 fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
-    let small = |text: &str, color| RichText::new(text).size(12.0).color(color);
     match update {
         UpdateView::Hidden => {}
         UpdateView::Checking => {
-            ui.label(small("Denetleniyor…", theme::MUTED));
+            ui.label(
+                RichText::new("Denetleniyor…")
+                    .size(12.5)
+                    .color(theme::MUTED),
+            );
         }
         UpdateView::UpToDate => {
-            ui.label(small("✓ Güncel", theme::PRIMARY).strong())
+            // Sağdan sola düzende önce metin, sonra (solunda) onay işareti.
+            let label = ui
+                .label(
+                    RichText::new("Güncel")
+                        .font(theme::semibold(12.5))
+                        .color(theme::PRIMARY),
+                )
                 .on_hover_text(format!("Bu sürüm (v{APP_VERSION}) en günceli."));
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+            icons::check(ui.painter(), rect, theme::PRIMARY);
+            let _ = label;
         }
         UpdateView::Failed => {
-            ui.label(small("Denetlenemedi", theme::WARNING));
+            ui.label(
+                RichText::new("Denetlenemedi")
+                    .size(12.5)
+                    .color(theme::WARNING),
+            );
         }
         UpdateView::Available(version) => {
-            let button = update_button(
-                &format!("⬇  Güncelle  v{version}"),
-                theme::UPDATE_FILL,
-                theme::UPDATE_BORDER,
-                theme::UPDATE_TEXT,
-            );
-            if ui
-                .add(button)
-                .on_hover_text(format!(
-                    "Yeni sürüm hazır: v{version} (şu an v{APP_VERSION}). \
-                     İndirip kurmak için tıklayın."
-                ))
-                .clicked()
-            {
+            let text = format!("Güncelle  v{version}");
+            let response = update_button(
+                ui,
+                &text,
+                true,
+                [theme::UPDATE_FILL, theme::UPDATE_BORDER, theme::UPDATE_TEXT],
+            )
+            .on_hover_text(format!(
+                "Yeni sürüm hazır: v{version} (şu an v{APP_VERSION}). \
+                 İndirip kurmak için tıklayın."
+            ));
+            if response.clicked() {
                 actions.push(Action::Update);
             }
         }
         UpdateView::Working(text) => {
-            let button = update_button(
-                text,
-                theme::UPDATE_BUSY_FILL,
-                theme::UPDATE_BUSY_BORDER,
-                theme::UPDATE_BUSY_TEXT,
-            );
             // Pasif görünüm egui'nin soluklaştırması yerine amber renklerle verilir.
-            ui.add(button.sense(egui::Sense::hover()));
+            update_button(
+                ui,
+                text,
+                false,
+                [
+                    theme::UPDATE_BUSY_FILL,
+                    theme::UPDATE_BUSY_BORDER,
+                    theme::UPDATE_BUSY_TEXT,
+                ],
+            );
         }
     }
 }
 
-fn update_button(
-    text: &str,
-    fill: egui::Color32,
-    border: egui::Color32,
-    color: egui::Color32,
-) -> Button<'static> {
-    Button::new(
-        RichText::new(text.to_owned())
-            .size(13.0)
-            .strong()
-            .color(color),
-    )
-    .fill(fill)
-    .stroke(Stroke::new(1.0, border))
-    .corner_radius(CornerRadius::same(12))
-    .min_size(egui::vec2(0.0, 32.0))
+/// Amber güncelleme düğmesi; solda çizilmiş indirme ikonu. `colors` = [dolgu, kenar, metin].
+fn update_button(ui: &mut Ui, text: &str, clickable: bool, colors: [Color32; 3]) -> egui::Response {
+    let [fill, border, color] = colors;
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), theme::semibold(13.0), color);
+    let icon = 14.0;
+    let size = egui::vec2(12.0 + icon + 6.0 + galley.size().x + 12.0, 32.0);
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let fill = if clickable && response.hovered() {
+        fill.gamma_multiply(0.92)
+    } else {
+        fill
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS),
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = icons::square(
+        egui::pos2(rect.left() + 12.0 + icon / 2.0, rect.center().y),
+        icon,
+    );
+    icons::download(painter, icon_rect, color);
+    painter.galley(
+        egui::pos2(
+            icon_rect.right() + 6.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    response
 }
 
 fn text_area(ui: &mut Ui, text: &mut String) {
     let id = Id::unique(TEXT_ID);
     let focused = ui.memory(|m| m.has_focus(id));
     let stroke = if focused {
-        Stroke::new(2.0, theme::PRIMARY)
+        Stroke::new(1.5, theme::PRIMARY)
     } else {
         Stroke::new(1.0, theme::BORDER)
     };
     Frame::NONE
         .fill(theme::CARD)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -209,49 +278,53 @@ fn text_area(ui: &mut Ui, text: &mut String) {
         });
 }
 
-fn speed_card(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+fn separator(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::DIVIDER);
+}
+
+fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
     Frame::NONE
-        .fill(egui::Color32::from_rgb(0xfb, 0xfd, 0xfd))
+        .fill(theme::CARD)
         .stroke(Stroke::new(1.0, theme::CARD_BORDER))
-        .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::symmetric(16, 14))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
-                    RichText::new("Yazma Hızı")
-                        .size(15.0)
-                        .strong()
-                        .color(theme::SECTION),
+                    RichText::new("Hız")
+                        .font(theme::semibold(13.0))
+                        .color(theme::DARK_TEXT),
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("~{} karakter/sn", settings.cps))
-                            .size(13.0)
-                            .strong()
-                            .color(theme::PRIMARY),
-                    );
-                });
-            });
+                // Sabit öğelere pay bırakıp kalanı kaydırıcıya ver (en az 90 px).
+                ui.spacing_mut().slider_width = (ui.available_width() - 410.0).clamp(90.0, 220.0);
+                let slider = Slider::new(&mut settings.cps, TYPE_CPS_MIN..=SAFE_PROFILE.cps_max)
+                    .show_value(false)
+                    .step_by(1.0);
+                let response = ui.add(slider);
+                // Kayıt yalnızca değer gerçekten değiştiyse ve sürükleme bittiğinde yazılır.
+                let pending = Id::unique("cps_pending");
+                if response.changed() {
+                    if response.dragged() {
+                        ui.data_mut(|d| d.insert_temp(pending, true));
+                    } else {
+                        actions.push(Action::SettingsChanged);
+                    }
+                }
+                if response.drag_stopped()
+                    && ui.data_mut(|d| d.remove_temp::<bool>(pending)).is_some()
+                {
+                    actions.push(Action::SettingsChanged);
+                }
+                ui.label(
+                    RichText::new(format!("{}/sn", settings.cps))
+                        .font(theme::semibold(13.0))
+                        .color(theme::PRIMARY),
+                );
 
-            ui.spacing_mut().slider_width = ui.available_width();
-            let slider = Slider::new(&mut settings.cps, TYPE_CPS_MIN..=SAFE_PROFILE.cps_max)
-                .show_value(false)
-                .step_by(1.0);
-            if ui.add(slider).changed() {
-                actions.push(Action::SettingsChanged);
-            }
-            ui.horizontal(|ui| {
-                let hint = |t| RichText::new(t).size(12.0).color(theme::MUTED);
-                ui.label(hint("Yavaş"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(hint("Hızlı"));
-                });
-            });
-            ui.separator();
-
-            ui.horizontal(|ui| {
+                separator(ui);
                 let indent = ui
                     .checkbox(
                         &mut settings.clear_auto_indent,
@@ -261,17 +334,16 @@ fn speed_card(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
                 if indent.changed() {
                     actions.push(Action::SettingsChanged);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if layout_combo(ui, &mut settings.target_layout) {
-                        actions.push(Action::SettingsChanged);
-                    }
-                    ui.label(
-                        RichText::new("Hedef klavye")
-                            .size(12.0)
-                            .strong()
-                            .color(theme::DARK_TEXT),
-                    );
-                });
+
+                separator(ui);
+                ui.label(
+                    RichText::new("Hedef klavye")
+                        .size(13.0)
+                        .color(theme::DARK_TEXT),
+                );
+                if layout_combo(ui, &mut settings.target_layout) {
+                    actions.push(Action::SettingsChanged);
+                }
             });
         });
 }
@@ -285,7 +357,7 @@ fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
     let mut changed = false;
     ComboBox::from_id_salt("target_layout")
         .selected_text(label)
-        .width(130.0)
+        .width(92.0)
         .show_ui(ui, |ui| {
             for (key, label, _) in TARGET_LAYOUTS {
                 if ui
@@ -310,42 +382,53 @@ fn footer(
     progress: Option<(usize, usize)>,
     actions: &mut Vec<Action>,
 ) {
-    ui.spacing_mut().item_spacing.y = 8.0;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let run = Button::new(
                 RichText::new("Çalıştır")
-                    .strong()
-                    .color(egui::Color32::WHITE),
+                    .font(theme::semibold(14.0))
+                    .color(Color32::WHITE),
             )
             .fill(theme::PRIMARY)
             .stroke(Stroke::new(1.0, theme::PRIMARY))
-            .corner_radius(CornerRadius::same(14))
-            .min_size(BUTTON_SIZE);
+            .corner_radius(CornerRadius::same(RADIUS))
+            .min_size(egui::vec2(104.0, BUTTON_HEIGHT));
             if ui.add_enabled(!busy, run).clicked() {
                 actions.push(Action::Run);
             }
             let stop = Button::new(format!("Durdur ({HOTKEY_STOP_LABEL})"))
-                .corner_radius(CornerRadius::same(14))
-                .min_size(BUTTON_SIZE);
+                .corner_radius(CornerRadius::same(RADIUS))
+                .min_size(egui::vec2(120.0, BUTTON_HEIGHT));
             if ui.add(stop).clicked() {
                 actions.push(Action::Stop);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+                icons::dot(
+                    ui.painter(),
+                    rect,
+                    if busy { theme::PRIMARY } else { theme::MUTED },
+                );
                 ui.add(
                     egui::Label::new(RichText::new(status).size(13.0).color(theme::DARK_TEXT))
                         .truncate(),
                 );
+                if let Some((done, total)) = progress.filter(|&(_, t)| t > 0) {
+                    ui.add(
+                        ProgressBar::new(done as f32 / total as f32)
+                            .desired_width(120.0)
+                            .desired_height(6.0)
+                            .fill(theme::PRIMARY)
+                            .corner_radius(CornerRadius::same(3)),
+                    );
+                    ui.label(
+                        RichText::new(format!("{done} / {total}"))
+                            .size(12.5)
+                            .color(theme::MUTED),
+                    );
+                }
             });
         });
     });
-    if let Some((done, total)) = progress.filter(|&(_, t)| t > 0) {
-        ui.add(
-            ProgressBar::new(done as f32 / total as f32)
-                .desired_height(8.0)
-                .fill(theme::PRIMARY)
-                .corner_radius(CornerRadius::same(4)),
-        );
-    }
 }

@@ -1,0 +1,72 @@
+//! `egui::Painter` ile çizilen vektör ikonlar (emoji/simge glifi kullanılmaz).
+
+use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+
+fn stroke(rect: Rect, color: Color32) -> Stroke {
+    Stroke::new((rect.width() / 11.0).max(1.4), color)
+}
+
+/// Dolu durum noktası.
+pub fn dot(painter: &Painter, rect: Rect, color: Color32) {
+    painter.circle_filled(rect.center(), rect.width().min(rect.height()) / 2.0, color);
+}
+
+/// Onay işareti.
+pub fn check(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    painter.add(Shape::line(
+        vec![p(0.15, 0.55), p(0.40, 0.78), p(0.85, 0.25)],
+        stroke(rect, color),
+    ));
+}
+
+/// Yenile: ok başlı dairesel ok.
+pub fn refresh(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.36;
+    let st = stroke(rect, color);
+    // Saat yönünde ~290 derecelik yay; 0 derece = sağ, y aşağı.
+    let (start, end) = (-0.35_f32, 4.75_f32);
+    let steps = 24;
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let a = start + (end - start) * i as f32 / steps as f32;
+            c + vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    painter.add(Shape::line(pts, st));
+    // Yayın ucundaki ok başı.
+    let tip = c + vec2(end.cos(), end.sin()) * r;
+    let tangent = vec2(-end.sin(), end.cos());
+    let normal = vec2(end.cos(), end.sin());
+    let len = r * 0.8;
+    let back = tip - tangent * len * 0.2;
+    painter.add(Shape::line(
+        vec![
+            back + normal * len * 0.55 - tangent * len * 0.2,
+            tip + tangent * len * 0.45,
+            back - normal * len * 0.55 - tangent * len * 0.2,
+        ],
+        st,
+    ));
+}
+
+/// İndir: tepsiye inen ok.
+pub fn download(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    let st = stroke(rect, color);
+    painter.line_segment([p(0.5, 0.08), p(0.5, 0.64)], st);
+    painter.add(Shape::line(
+        vec![p(0.25, 0.42), p(0.5, 0.67), p(0.75, 0.42)],
+        st,
+    ));
+    painter.add(Shape::line(
+        vec![p(0.12, 0.66), p(0.12, 0.90), p(0.88, 0.90), p(0.88, 0.66)],
+        st,
+    ));
+}
+
+/// Verilen merkezde `size` kenarlı kare.
+pub fn square(center: Pos2, size: f32) -> Rect {
+    Rect::from_center_size(center, vec2(size, size))
+}
