@@ -263,7 +263,15 @@ fn run_inner(
     let mut progress = |done, total| {
         let _ = tx.send(TypingEvent::Progress(done, total));
     };
-    type_text(&mut out, text, &dead_keys, opts, cancel, focus_ok, &mut progress)
+    type_text(
+        &mut out,
+        text,
+        &dead_keys,
+        opts,
+        cancel,
+        focus_ok,
+        &mut progress,
+    )
 }
 
 /// İş parçacığı girişi. ActiveLayout !Send olduğundan burada, yazma iş parçacığında alınır.
@@ -414,7 +422,13 @@ mod tests {
         assert!(res.is_ok());
         assert_eq!(
             r.log,
-            [Ev::Char('a'), Ev::Enter, Ev::ShiftHome, Ev::Delete, Ev::Char('b')]
+            [
+                Ev::Char('a'),
+                Ev::Enter,
+                Ev::ShiftHome,
+                Ev::Delete,
+                Ev::Char('b')
+            ]
         );
         assert_eq!(r.releases, 1);
     }
@@ -423,7 +437,9 @@ mod tests {
     fn newline_without_clear() {
         let mut r = Recorder::new();
         let c = AtomicBool::new(false);
-        run(&mut r, "a\nb", &[], &opts(false), &c, &|| true).0.unwrap();
+        run(&mut r, "a\nb", &[], &opts(false), &c, &|| true)
+            .0
+            .unwrap();
         assert_eq!(r.log, [Ev::Char('a'), Ev::Enter, Ev::Char('b')]);
     }
 
@@ -448,7 +464,9 @@ mod tests {
     fn dead_key_gets_commit_space() {
         let mut r = Recorder::new();
         let c = AtomicBool::new(false);
-        run(&mut r, "^ ", &['^'], &opts(true), &c, &|| true).0.unwrap();
+        run(&mut r, "^ ", &['^'], &opts(true), &c, &|| true)
+            .0
+            .unwrap();
         assert_eq!(r.log, [Ev::Char('^'), Ev::Space, Ev::Char(' ')]);
     }
 
@@ -470,7 +488,9 @@ mod tests {
         let (res, _) = run(&mut r, "abc", &[], &opts(true), &c, &|| false);
         assert_eq!(
             res,
-            Err(TypingError::Cancelled("Odak değişti, yazma durduruldu.".into()))
+            Err(TypingError::Cancelled(
+                "Odak değişti, yazma durduruldu.".into()
+            ))
         );
         assert_eq!(r.chars_sent(), 0);
         assert_eq!(r.releases, 1);

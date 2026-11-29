@@ -79,7 +79,9 @@ impl FocusTracker {
     /// Yazma başlarken hedefi sabitler; sabitlenen pencereyi döner.
     pub fn lock_target(&self) -> Option<isize> {
         let target = self.inner.decide(window::foreground());
-        self.inner.target.store(target.unwrap_or(0), Ordering::Relaxed);
+        self.inner
+            .target
+            .store(target.unwrap_or(0), Ordering::Relaxed);
         target
     }
 

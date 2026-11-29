@@ -3,6 +3,7 @@
 mod config;
 mod focus;
 mod hotkey;
+mod settings;
 mod text;
 mod typing;
 mod win;
