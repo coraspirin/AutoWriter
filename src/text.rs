@@ -22,6 +22,8 @@ pub fn prepare_text(raw: &str) -> String {
                 out.extend(std::iter::repeat_n(' ', spaces));
                 column += spaces;
             }
+            // Backspace, Esc vb. denetim karakterleri hedefte tuş olarak yorumlanır.
+            c if c.is_control() => {}
             _ => {
                 out.push(ch);
                 column += 1;
@@ -60,6 +62,12 @@ mod tests {
     #[test]
     fn decomposed_char_counts_as_one_column() {
         assert_eq!(prepare_text("c\u{0327}\tx"), "ç   x");
+    }
+
+    #[test]
+    fn drops_control_characters_except_newline_and_tab() {
+        assert_eq!(prepare_text("a\u{8}b\u{1b}c\u{c}d\u{7f}e"), "abcde");
+        assert_eq!(prepare_text("a\tb\nc"), "a   b\nc");
     }
 
     #[test]
