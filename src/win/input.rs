@@ -198,14 +198,15 @@ pub fn held_modifiers() -> Vec<u16> {
 }
 
 /// Yazma başlarken kullanıcının elinde kalmış modifier tuşlarını bırakır. Basılı bir
-/// Ctrl, sonraki her karakteri kısayola çevirir. Hata yutulur (temizlik adımı).
+/// Ctrl, sonraki her karakteri kısayola çevirir. Hata çağırana döner: bırakılamazsa
+/// yazma durmalı, yoksa her karakter kısayola dönüşür.
 #[allow(dead_code)] // Task 4 kullanacak
-pub fn release_modifier_keys() {
+pub fn release_modifier_keys() -> Result<(), InputError> {
     let events: Vec<INPUT> = held_modifiers()
         .into_iter()
         .map(|vk| keyboard_input(VIRTUAL_KEY(vk), 0, KEYEVENTF_KEYUP))
         .collect();
-    let _ = send_input(&events);
+    send_input(&events)
 }
 
 /// Yazma bittiğinde/kesildiğinde bizim enjekte ettiğimiz Shift ve AltGr hâlâ basılı
