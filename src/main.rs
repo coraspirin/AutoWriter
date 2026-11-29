@@ -2,6 +2,7 @@
 
 mod config;
 mod text;
+mod typing;
 mod win;
 
 struct App;
