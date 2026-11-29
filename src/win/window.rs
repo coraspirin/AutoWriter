@@ -5,25 +5,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE,
 };
 
+#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
 }
 
 /// Ön plandaki pencere; yoksa 0.
-#[allow(dead_code)] // Task 5 (odak) kullanacak
 pub fn foreground() -> isize {
     // SAFETY: argümansız sorgu.
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
-#[allow(dead_code)] // Task 5 (odak) kullanacak
+#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 pub fn is_window(h: isize) -> bool {
     // SAFETY: geçersiz tutamaç IsWindow için güvenlidir (false döner).
     unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
 }
 
 /// Simge durumundaki pencereyi geri yükler ve ön plana getirmeyi dener.
-#[allow(dead_code)] // Task 5 (odak) kullanacak
+#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 pub fn restore(h: isize) -> bool {
     let w = hwnd(h);
     // SAFETY: geçersiz tutamaçta çağrılar başarısız olur, tanımsız davranış yok.
@@ -36,7 +36,6 @@ pub fn restore(h: isize) -> bool {
 }
 
 /// Tam başlığa göre pencere bulur; bulunamazsa 0.
-#[allow(dead_code)] // Task 5 (odak) kullanacak
 pub fn find_by_title(title: &str) -> isize {
     let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` NUL sonlandırılmış ve çağrı boyunca canlı.

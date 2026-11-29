@@ -1,6 +1,5 @@
 //! Qt QSettings uyumlu kayit defteri ayarlari. Python surumunun yazdigi
 //! degerler (REG_SZ "25", "true", "tr_q") yukseltmeden sonra da okunur.
-#![allow(dead_code)]
 
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;

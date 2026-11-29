@@ -5,8 +5,6 @@ use crate::config::TAB_WIDTH;
 /// Metni yazmaya hazirlar: NFC, satir sonlari `\n`, tab'lar `TAB_WIDTH`
 /// sutun duzenine acilir (Python `expandtabs` semantigi). NFC once uygulanir,
 /// boylece ayrisik karakterler tek sutun sayilir.
-// Task 8 (yazma akisi) tuketir.
-#[allow(dead_code)]
 pub fn prepare_text(raw: &str) -> String {
     let nfc: String = raw.nfc().collect();
     let normalized = nfc.replace("\r\n", "\n").replace('\r', "\n");

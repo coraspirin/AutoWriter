@@ -1,0 +1,528 @@
+//! Uygulama: akışı, ayarları, odak takibini, F10 kısayolunu, geri sayım kartını,
+//! yazma ve güncelleme iş parçacıklarını egui arayüzüne bağlar.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, ViewportCommand};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, IDYES, MB_DEFBUTTON1, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+    MB_YESNO, MESSAGEBOX_STYLE, SW_SHOWNORMAL,
+};
+
+use crate::config::{
+    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, TARGET_LAYOUTS, UPDATE_CHECK_DELAY,
+    WINDOW_TITLE,
+};
+use crate::flow::{Effect, Flow, Phase};
+use crate::focus::FocusTracker;
+use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
+use crate::settings::{self, Settings, SETTINGS_PATH};
+use crate::typing::{run_typing, TypingEvent, TypingOptions};
+use crate::ui::editor::{self, Action, EditorView, UpdateView};
+use crate::ui::overlay::Overlay;
+use crate::ui::theme;
+use crate::updater::{self, ReleaseInfo};
+use crate::win::window;
+
+const TICK: Duration = Duration::from_secs(1);
+const TYPING_POLL: Duration = Duration::from_millis(100);
+const RELEASE_NOTES_MAX_CHARS: usize = 800;
+const MSG_UNEXPECTED: &str = "Beklenmeyen hata";
+
+/// Arka plan iş parçacıklarından UI'ya gelen iletiler.
+enum AppMsg {
+    Stop,
+    CheckDone(Result<Option<ReleaseInfo>, String>),
+    DownloadPercent(u64),
+    Downloaded(Result<PathBuf, String>),
+}
+
+/// Typing iş parçacığı bitince (panik dahil) UI'yı uyandırır.
+struct RepaintOnDrop(egui::Context);
+
+impl Drop for RepaintOnDrop {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
+#[derive(Default)]
+struct UpdateState {
+    view: UpdateView,
+    release: Option<ReleaseInfo>,
+    checking: bool,
+    downloading: bool,
+    /// İndirilen exe; "Kuruluyor…" çizildikten sonraki karede kurulur.
+    pending_install: Option<PathBuf>,
+    install_armed: bool,
+}
+
+pub struct AutoWriterApp {
+    ctx: egui::Context,
+    flow: Flow,
+    settings: Settings,
+    text: String,
+    focus: FocusTracker,
+    overlay: Overlay,
+    /// Uygulama yaşadıkça kısayol kayıtlı kalır; düşünce kaydı kaldırılır.
+    _hotkey: Option<HotkeyHandle>,
+    cancel: Arc<AtomicBool>,
+    own_hwnd: isize,
+    msg_tx: Sender<AppMsg>,
+    msg_rx: Receiver<AppMsg>,
+    typing_rx: Option<Receiver<TypingEvent>>,
+    progress: Option<(usize, usize)>,
+    next_tick: Option<Instant>,
+    update_check_at: Option<Instant>,
+    update: UpdateState,
+    allow_close: bool,
+}
+
+impl AutoWriterApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        theme::apply(&ctx);
+
+        let focus = FocusTracker::new();
+        let overlay = Overlay::new();
+        // Ana pencere tutamacı eframe'in raw-window-handle'ından alınır.
+        let own_hwnd = match cc.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+            // Yedek: aksi halde kendi penceremiz hedef sanılabilir.
+            _ => window::find_by_title(WINDOW_TITLE),
+        };
+        if own_hwnd != 0 {
+            focus.register_own(own_hwnd);
+        }
+        if overlay.hwnd() != 0 {
+            focus.register_own(overlay.hwnd());
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (msg_tx, msg_rx) = mpsc::channel();
+        let mut flow = Flow::new();
+
+        let hotkey = {
+            let cancel = Arc::clone(&cancel);
+            let tx = msg_tx.clone();
+            let ctx = ctx.clone();
+            // Yalnızca bayrak + ileti + uyandırma: tutamaca dokunma (kendini join).
+            spawn_stop_hotkey(move || {
+                cancel.store(true, Ordering::Relaxed);
+                let _ = tx.send(AppMsg::Stop);
+                ctx.request_repaint();
+            })
+            .ok()
+        };
+        if hotkey.is_none() {
+            flow.status = format!(
+                "Uyarı: {HOTKEY_STOP_LABEL} kısayolu başka bir uygulama tarafından kullanılıyor."
+            );
+        }
+
+        Self {
+            ctx,
+            flow,
+            settings: settings::load_from(SETTINGS_PATH),
+            text: String::new(),
+            focus,
+            overlay,
+            _hotkey: hotkey,
+            cancel,
+            own_hwnd,
+            msg_tx,
+            msg_rx,
+            typing_rx: None,
+            progress: None,
+            next_tick: None,
+            update_check_at: Some(Instant::now() + UPDATE_CHECK_DELAY),
+            update: UpdateState::default(),
+            allow_close: false,
+        }
+    }
+
+    // --- Akış -------------------------------------------------------------
+
+    fn apply(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::StartCountdown => {
+                    self.cancel.store(false, Ordering::Relaxed);
+                    self.next_tick = Some(Instant::now() + TICK);
+                }
+                Effect::ShowCountdown(n) => self.overlay.show(n),
+                Effect::HideOverlay => {
+                    self.overlay.hide();
+                    self.next_tick = None;
+                }
+                Effect::StartTyping(text) => self.start_typing(text),
+                Effect::Cancel => self.cancel.store(true, Ordering::Relaxed),
+                Effect::Quit => self.quit(),
+            }
+        }
+    }
+
+    fn start_typing(&mut self, text: String) {
+        self.cancel.store(false, Ordering::Relaxed);
+        self.focus.lock_target();
+        self.set_progress(0, text.chars().count());
+
+        let layout_klid = TARGET_LAYOUTS
+            .iter()
+            .find(|(k, _, _)| *k == self.settings.target_layout)
+            .and_then(|(_, _, klid)| *klid);
+        let opts = TypingOptions {
+            cps: self.settings.cps,
+            clear_auto_indent: self.settings.clear_auto_indent,
+            profile: SAFE_PROFILE,
+        };
+        let focus = self.focus.clone();
+        let focus_ok: Arc<dyn Fn() -> bool + Send + Sync> =
+            Arc::new(move || focus.is_target_focused());
+        let cancel = Arc::clone(&self.cancel);
+        let (tx, rx) = mpsc::channel();
+        let wake = RepaintOnDrop(self.ctx.clone());
+        std::thread::spawn(move || {
+            let _wake = wake;
+            run_typing(text, layout_klid, opts, cancel, focus_ok, tx);
+        });
+        self.typing_rx = Some(rx);
+    }
+
+    fn set_progress(&mut self, done: usize, total: usize) {
+        if total == 0 {
+            self.progress = None;
+            return;
+        }
+        self.progress = Some((done, total));
+        // Durdurma/kapatma isteğinden sonra "Durduruluyor..." yazısı ezilmesin.
+        if !self.cancel.load(Ordering::Relaxed) {
+            let remaining = (total - done) / self.settings.cps.max(1) as usize;
+            self.flow.status = format!("{done}/{total} karakter · ~{remaining} sn kaldı");
+        }
+    }
+
+    fn poll_typing(&mut self) {
+        let Some(rx) = &self.typing_rx else {
+            return;
+        };
+        let mut finished = None;
+        let mut latest = None;
+        loop {
+            match rx.try_recv() {
+                Ok(TypingEvent::Progress(done, total)) => latest = Some((done, total)),
+                Ok(TypingEvent::Finished {
+                    ok,
+                    message,
+                    cancelled,
+                }) => {
+                    finished = Some((ok, message, cancelled));
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                // Finished gelmeden kanal kapandı: yazma iş parçacığı panikledi.
+                Err(TryRecvError::Disconnected) => {
+                    finished = Some((false, MSG_UNEXPECTED.to_string(), false));
+                    break;
+                }
+            }
+        }
+        if let Some((done, total)) = latest {
+            self.set_progress(done, total);
+        }
+        if let Some((ok, message, cancelled)) = finished {
+            self.finish_typing(ok, message, cancelled);
+        }
+    }
+
+    fn finish_typing(&mut self, ok: bool, message: String, cancelled: bool) {
+        self.typing_rx = None;
+        self.progress = None;
+        self.cancel.store(false, Ordering::Relaxed);
+        self.focus.release_target();
+        let effects = self.flow.finished(ok, message.clone(), cancelled);
+        let quitting = effects.contains(&Effect::Quit);
+        self.apply(effects);
+        if !quitting && !ok && !cancelled {
+            self.message_box(APP_NAME, &message, MB_OK | MB_ICONERROR);
+        }
+    }
+
+    fn quit(&mut self) {
+        self.overlay.hide();
+        self.next_tick = None;
+        self.allow_close = true;
+        self.ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            let effects = self.flow.close();
+            self.apply(effects);
+        }
+    }
+
+    fn advance_countdown(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.next_tick else {
+            return;
+        };
+        let now = Instant::now();
+        if now >= at {
+            self.next_tick = Some(at + TICK);
+            let effects = self.flow.tick();
+            self.apply(effects);
+        }
+        if let Some(at) = self.next_tick {
+            ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    // --- Güncelleme -------------------------------------------------------
+
+    fn check_updates(&mut self) {
+        if self.update.checking || self.update.downloading {
+            return;
+        }
+        self.update.checking = true;
+        self.update.view = UpdateView::Checking;
+        let tx = self.msg_tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(AppMsg::CheckDone(updater::check_for_update()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn on_check_done(&mut self, result: Result<Option<ReleaseInfo>, String>) {
+        self.update.checking = false;
+        self.update.view = match result {
+            Ok(None) => {
+                self.update.release = None;
+                UpdateView::UpToDate
+            }
+            Ok(Some(release)) => {
+                let view = UpdateView::Available(release.version.clone());
+                self.update.release = Some(release);
+                view
+            }
+            // Daha önce yeni sürüm bulunduysa onu göstermeye devam et.
+            Err(_) => match &self.update.release {
+                Some(r) => UpdateView::Available(r.version.clone()),
+                None => UpdateView::Failed,
+            },
+        };
+    }
+
+    fn request_update(&mut self) {
+        let Some(release) = self.update.release.clone() else {
+            return;
+        };
+        if self.update.downloading {
+            return;
+        }
+        if self.flow.is_busy() {
+            self.flow.status = "Güncellemek için önce yazma işleminin bitmesini bekleyin.".into();
+            return;
+        }
+        if !updater::can_self_install() {
+            // Geliştirme derlemesi: exe değiştirilemez, sürüm sayfasını aç.
+            open_url(&release.page_url);
+            return;
+        }
+
+        let mut notes = release.notes.clone();
+        if notes.chars().count() > RELEASE_NOTES_MAX_CHARS {
+            notes = notes
+                .chars()
+                .take(RELEASE_NOTES_MAX_CHARS)
+                .collect::<String>();
+            notes = format!("{}…", notes.trim_end());
+        }
+        let mut message = format!(
+            "Yeni sürüm: v{}\nŞu anki sürüm: v{APP_VERSION}\n\n",
+            release.version
+        );
+        if !notes.is_empty() {
+            message.push_str(&format!("{notes}\n\n"));
+        }
+        message.push_str("İndirilip kurulsun mu? Uygulama kapanıp yeni sürümle yeniden açılacak.");
+        let answer = self.message_box(
+            &format!("{APP_NAME} – Güncelleme"),
+            &message,
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1,
+        );
+        if answer != IDYES.0 {
+            return;
+        }
+
+        self.update.downloading = true;
+        self.update.view = UpdateView::Working("İndiriliyor… %0".into());
+        let tx = self.msg_tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            // Geri çağrı her okumada gelir; yalnızca tam yüzde değişince bildir.
+            let mut last_percent = None;
+            let result = updater::download(&release, |received, total| {
+                if total == 0 {
+                    return;
+                }
+                let percent = received * 100 / total;
+                if last_percent != Some(percent) {
+                    last_percent = Some(percent);
+                    let _ = tx.send(AppMsg::DownloadPercent(percent));
+                    ctx.request_repaint();
+                }
+            });
+            let _ = tx.send(AppMsg::Downloaded(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn on_downloaded(&mut self, result: Result<PathBuf, String>) {
+        match result {
+            Ok(path) => {
+                self.update.view = UpdateView::Working("Kuruluyor…".into());
+                self.update.pending_install = Some(path);
+            }
+            Err(e) => self.on_update_failed(&e),
+        }
+    }
+
+    fn install(&mut self, path: PathBuf) {
+        match updater::install_and_restart(&path) {
+            Ok(()) => self.quit(),
+            Err(e) => self.on_update_failed(&e),
+        }
+    }
+
+    fn on_update_failed(&mut self, message: &str) {
+        self.update.downloading = false;
+        let page = match &self.update.release {
+            Some(r) => {
+                self.update.view = UpdateView::Available(r.version.clone());
+                r.page_url.clone()
+            }
+            None => String::new(),
+        };
+        self.message_box(
+            &format!("{APP_NAME} – Güncelleme"),
+            &format!("{message}\n\nYeni sürümü elle de indirebilirsiniz:\n{page}"),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+
+    // --- Yardımcılar ------------------------------------------------------
+
+    fn poll_messages(&mut self) {
+        while let Ok(msg) = self.msg_rx.try_recv() {
+            match msg {
+                AppMsg::Stop => {
+                    let effects = self.flow.stop();
+                    self.apply(effects);
+                }
+                AppMsg::CheckDone(result) => self.on_check_done(result),
+                AppMsg::DownloadPercent(p) => {
+                    self.update.view = UpdateView::Working(format!("İndiriliyor… %{p}"));
+                }
+                AppMsg::Downloaded(result) => self.on_downloaded(result),
+            }
+        }
+    }
+
+    fn handle_action(&mut self, action: Action) {
+        match action {
+            Action::Run => {
+                let effects = self.flow.run(&self.text);
+                self.apply(effects);
+            }
+            Action::Stop => {
+                let effects = self.flow.stop();
+                self.apply(effects);
+            }
+            Action::SettingsChanged => settings::save_to(SETTINGS_PATH, &self.settings),
+            Action::CheckUpdates => self.check_updates(),
+            Action::Update => self.request_update(),
+        }
+    }
+
+    /// Ana pencereye bağlı yerel ileti kutusu; basılan düğmenin kimliğini döner.
+    fn message_box(&self, title: &str, text: &str, style: MESSAGEBOX_STYLE) -> i32 {
+        let owner = (self.own_hwnd != 0).then_some(HWND(self.own_hwnd as *mut _));
+        // SAFETY: HSTRING'ler çağrı boyunca canlı ve NUL sonlandırılmış.
+        unsafe { MessageBoxW(owner, &HSTRING::from(text), &HSTRING::from(title), style).0 }
+    }
+}
+
+fn open_url(url: &str) {
+    // SAFETY: HSTRING'ler çağrı boyunca canlı; sonuç yalnızca bilgi amaçlı.
+    unsafe {
+        ShellExecuteW(
+            None,
+            &HSTRING::from("open"),
+            &HSTRING::from(url),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+impl eframe::App for AutoWriterApp {
+    /// Pencere simge durumundayken de çağrılır: yazma bitişi, F10 ve
+    /// güncelleme iletileri arayüz gizliyken de işlenir.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+        self.poll_messages();
+        self.poll_typing();
+        self.advance_countdown(ctx);
+
+        if let Some(at) = self.update_check_at {
+            if Instant::now() >= at {
+                self.update_check_at = None;
+                self.check_updates();
+            } else {
+                ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+            }
+        }
+        if self.update.install_armed {
+            self.update.install_armed = false;
+            if let Some(path) = self.update.pending_install.take() {
+                self.install(path);
+            }
+        }
+        if self.flow.phase == Phase::Typing {
+            ctx.request_repaint_after(TYPING_POLL);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let actions = editor::show(
+            ui,
+            EditorView {
+                text: &mut self.text,
+                settings: &mut self.settings,
+                status: &self.flow.status,
+                busy: self.flow.is_busy(),
+                progress: self.progress,
+                update: &self.update.view,
+            },
+        );
+        for action in actions {
+            self.handle_action(action);
+        }
+        if self.update.pending_install.is_some() {
+            // "Kuruluyor…" bu karede çizildi; kurulum bir sonraki karede.
+            self.update.install_armed = true;
+            ui.ctx().request_repaint();
+        }
+    }
+}

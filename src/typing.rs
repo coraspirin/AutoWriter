@@ -1,5 +1,4 @@
 //! Yazma motoru: mutlak zaman çizelgesi, girinti temizleme, ölü tuş, iptal/odak denetimi.
-#![allow(dead_code)] // UI görevi (Task 6+) bağlayana dek kullanılmıyor.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};

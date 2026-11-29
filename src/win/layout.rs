@@ -12,7 +12,6 @@ pub(crate) const VKKS_SHIFT: u8 = 0b001;
 pub(crate) const VKKS_CTRL: u8 = 0b010;
 pub(crate) const VKKS_ALT: u8 = 0b100;
 
-#[allow(dead_code)] // Task 4 kullanacak (ve testler)
 pub(crate) fn layout_list() -> Vec<isize> {
     // SAFETY: önce boyut sorgulanır, sonra o boyutta tampon verilir.
     unsafe {
@@ -37,7 +36,6 @@ pub struct ActiveLayout {
 }
 
 impl ActiveLayout {
-    #[allow(dead_code)] // Task 4 kullanacak
     pub fn acquire(klid: Option<&str>) -> ActiveLayout {
         // SAFETY: argümansız sorgu.
         let current = || unsafe { GetKeyboardLayout(0) };
@@ -81,7 +79,6 @@ impl Drop for ActiveLayout {
 /// Türkçe Q'da ^ ~ ` ´ ölü tuştur: bir boşluk gelince o boşluk aksanı tek başına
 /// çevirmek için tüketilir ve kaybolur. Çağıran bu karakterlerden sonra bir "commit"
 /// boşluğu gönderip gerçek boşluğu korur.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn detect_dead_keys(chars: impl IntoIterator<Item = char>, hkl: HKL) -> HashSet<char> {
     let mut dead = HashSet::new();
     let mut buf = [0u16; 8];

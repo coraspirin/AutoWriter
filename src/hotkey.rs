@@ -14,7 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Düşünce kısayolu kaldırır ve iş parçacığını sonlandırır.
-#[allow(dead_code)] // Task 8 bağlayacak
 pub struct HotkeyHandle {
     thread_id: u32,
     thread: Option<JoinHandle<()>>,
@@ -36,7 +35,6 @@ impl Drop for HotkeyHandle {
 /// Uygulama odakta olmasa da çalışan F10 (durdur) kısayolu. `on_press`
 /// kısayol iş parçacığında çağrılır. Kayıt başarısızsa (başka uygulama
 /// kapmış olabilir) `Err(())` döner.
-#[allow(dead_code)] // Task 8 bağlayacak
 #[allow(clippy::result_unit_err)]
 pub fn spawn_stop_hotkey(on_press: impl Fn() + Send + 'static) -> Result<HotkeyHandle, ()> {
     let (tx, rx) = mpsc::channel::<Option<u32>>();

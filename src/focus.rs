@@ -47,12 +47,10 @@ impl Inner {
 /// Yazmanın gideceği pencereyi izler. Ucuz klonlanır; son klon düşünce
 /// yoklama iş parçacığı en geç bir yoklama aralığı içinde biter.
 #[derive(Clone)]
-#[allow(dead_code)] // Task 8 bağlayacak
 pub struct FocusTracker {
     inner: Arc<Inner>,
 }
 
-#[allow(dead_code)] // Task 8 bağlayacak
 impl FocusTracker {
     pub fn new() -> Self {
         let inner = Arc::new(Inner::default());

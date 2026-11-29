@@ -6,8 +6,6 @@
 //! süreç `finish_pending_update` ile eskisinin kapanmasını bekler ve `.old`
 //! dosyasını siler.
 
-#![allow(dead_code)] // Task 8/9 bağlayacak
-
 use std::fs;
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
@@ -25,8 +23,11 @@ use crate::config::{APP_VERSION, GITHUB_REPO};
 const USER_AGENT: &str = "AutoWriter-Updater";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_CHUNK_BYTES: usize = 256 * 1024;
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 const WAIT_TIMEOUT_MS: u32 = 15_000;
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 const OLD_DELETE_TRIES: u32 = 10;
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 const OLD_DELETE_DELAY: Duration = Duration::from_millis(300);
 
 /// Yeni sürece "eski süreç şu PID; kapanmasını bekle" demek için kullanılır.
@@ -277,6 +278,7 @@ fn old_path(exe: &Path) -> PathBuf {
 }
 
 /// `--updated-from-pid N` değerini çıkarır; yoksa/bozuksa `None`.
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 fn pid_from_args(args: &[String]) -> Option<u32> {
     let index = args.iter().position(|a| a == UPDATED_FROM_PID_ARG)?;
     args.get(index + 1)?.parse().ok()
@@ -284,6 +286,7 @@ fn pid_from_args(args: &[String]) -> Option<u32> {
 
 /// Yeni sürecin başında çağrılır: eski süreç kapanana kadar bekler ve geride
 /// kalan `.old` dosyasını siler.
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 pub fn finish_pending_update(args: &[String]) {
     if let Some(pid) = pid_from_args(args) {
         wait_for_process_exit(pid);
@@ -304,6 +307,7 @@ pub fn finish_pending_update(args: &[String]) {
     }
 }
 
+#[allow(dead_code)] // Task 9 (main.rs) bağlayacak
 fn wait_for_process_exit(pid: u32) {
     // SAFETY: handle yalnızca bu fonksiyonda kullanılır ve hemen kapatılır.
     unsafe {

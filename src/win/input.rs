@@ -15,18 +15,13 @@ use super::timing::precise_sleep;
 
 // Donanım scan-code'ları (set 1). Enter/Tab/Home/Delete browser RDP uyumu için gerçek
 // scan-code olarak gönderilir. Home/Delete "extended" tuşlardır.
-#[allow(dead_code)] // Task 4 kullanacak
 pub const SC_TAB: u16 = 0x0F;
-#[allow(dead_code)]
 pub const SC_RETURN: u16 = 0x1C;
 pub const SC_LSHIFT: u16 = 0x2A;
-#[allow(dead_code)]
 pub const SC_HOME: u16 = 0x47;
-#[allow(dead_code)]
 pub const SC_DELETE: u16 = 0x53;
 /// Sağ Alt (AltGr) scan-code'u; extended tuş olarak gönderilir.
 pub const SC_RMENU: u16 = 0x38;
-#[allow(dead_code)]
 pub const SC_SPACE: u16 = 0x39;
 
 const SEND_INPUT_RETRIES: usize = 3;
@@ -60,7 +55,6 @@ impl std::error::Error for InputError {}
 /// gönderilir, Ctrl BASILMAZ. Uzak makinenin sürücüsü sağ Alt'i AltGr olarak işleyip
 /// karakteri kendisi üretir; fiziksel AltGr'nin yaptığı budur. Düzende olmayan (-1),
 /// scan-code'u 0 olan veya BMP dışındaki karakterlerde None -> Unicode fallback.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn resolve_char(ch: char, hkl: HKL) -> Option<KeyStroke> {
     let mut units = [0u16; 2];
     if ch.encode_utf16(&mut units).len() != 1 {
@@ -128,7 +122,6 @@ fn press_and_release(down: &[INPUT], up: &[INPUT], hold: Duration) -> Result<(),
 
 /// Karakteri KEYEVENTF_UNICODE (VK_PACKET) ile gönderir. Klavye düzeninden bağımsızdır
 /// ve hiçbir modifier basmadığı için kısayol tetikleyemez.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn send_unicode(ch: char, hold: Duration) -> Result<(), InputError> {
     let mut units = [0u16; 2];
     let units = ch.encode_utf16(&mut units);
@@ -146,7 +139,6 @@ pub fn send_unicode(ch: char, hold: Duration) -> Result<(), InputError> {
 
 /// Tek bir scan-code tuşu; `shift` ise Shift basılıyken (örn. Shift+Home ile otomatik
 /// girinti temizleme).
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn send_scancode(
     scan: u16,
     extended: bool,
@@ -165,7 +157,6 @@ pub fn send_scancode(
 }
 
 /// Çözülmüş tuş vuruşunu gönderir. Basma sırası AltGr, Shift, tuş; bırakma tersi.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn send_keystroke(k: KeyStroke, hold: Duration) -> Result<(), InputError> {
     let mut down = Vec::new();
     let mut up = Vec::new();
@@ -188,7 +179,6 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
 }
 
 /// Şu an basılı görünen modifier sanal tuşları (Shift, Ctrl, Alt, Win).
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn held_modifiers() -> Vec<u16> {
     [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .into_iter()
@@ -200,7 +190,6 @@ pub fn held_modifiers() -> Vec<u16> {
 /// Yazma başlarken kullanıcının elinde kalmış modifier tuşlarını bırakır. Basılı bir
 /// Ctrl, sonraki her karakteri kısayola çevirir. Hata çağırana döner: bırakılamazsa
 /// yazma durmalı, yoksa her karakter kısayola dönüşür.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn release_modifier_keys() -> Result<(), InputError> {
     let events: Vec<INPUT> = held_modifiers()
         .into_iter()
@@ -212,7 +201,6 @@ pub fn release_modifier_keys() -> Result<(), InputError> {
 /// Yazma bittiğinde/kesildiğinde bizim enjekte ettiğimiz Shift ve AltGr hâlâ basılı
 /// görünüyorsa scan-code keyup gönderir. Hata yutulur: bu bir temizlik adımıdır,
 /// asıl hatayı gizlememeli.
-#[allow(dead_code)] // Task 4 kullanacak
 pub fn release_injected_modifiers() {
     let mut events = Vec::new();
     if key_down(VK_LSHIFT) {

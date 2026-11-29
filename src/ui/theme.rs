@@ -1,0 +1,92 @@
+//! `styles.py` renklerinin egui karşılığı (yalnızca açık tema).
+
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Theme};
+
+pub const PRIMARY: Color32 = Color32::from_rgb(0x0f, 0x76, 0x6e);
+pub const BG: Color32 = Color32::from_rgb(0xee, 0xf4, 0xf3);
+pub const CARD: Color32 = Color32::WHITE;
+pub const BORDER: Color32 = Color32::from_rgb(0xc4, 0xd7, 0xd5);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0xd6, 0xe5, 0xe3);
+pub const DIVIDER: Color32 = Color32::from_rgb(0xdb, 0xe8, 0xe6);
+pub const MUTED: Color32 = Color32::from_rgb(0x6c, 0x84, 0x81);
+pub const DARK_TEXT: Color32 = Color32::from_rgb(0x48, 0x64, 0x63);
+pub const TEXT: Color32 = Color32::from_rgb(0x10, 0x2a, 0x2c);
+pub const SECTION: Color32 = Color32::from_rgb(0x23, 0x42, 0x44);
+pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
+pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xe4);
+
+/// "Güncelle" düğmesi (amber).
+pub const UPDATE_FILL: Color32 = Color32::from_rgb(0xff, 0xf7, 0xed);
+pub const UPDATE_BORDER: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x0b);
+pub const UPDATE_TEXT: Color32 = Color32::from_rgb(0x9a, 0x34, 0x12);
+pub const UPDATE_BUSY_FILL: Color32 = Color32::from_rgb(0xfe, 0xf3, 0xc7);
+pub const UPDATE_BUSY_BORDER: Color32 = Color32::from_rgb(0xfc, 0xd3, 0x4d);
+pub const UPDATE_BUSY_TEXT: Color32 = Color32::from_rgb(0x92, 0x40, 0x0e);
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_theme(Theme::Light);
+    ctx.style_mut_of(Theme::Light, |style| {
+        style.text_styles = [
+            (
+                TextStyle::Small,
+                FontId::new(12.0, FontFamily::Proportional),
+            ),
+            (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+            (
+                TextStyle::Button,
+                FontId::new(15.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Heading,
+                FontId::new(20.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(14.0, FontFamily::Monospace),
+            ),
+        ]
+        .into();
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.spacing.button_padding = egui::vec2(18.0, 10.0);
+        style.spacing.slider_width = 300.0;
+
+        let v = &mut style.visuals;
+        v.override_text_color = Some(TEXT);
+        v.panel_fill = BG;
+        v.window_fill = CARD;
+        v.extreme_bg_color = CARD;
+        v.text_edit_bg_color = Some(CARD);
+        v.faint_bg_color = BG;
+        v.selection.bg_fill = PRIMARY;
+        v.selection.stroke = Stroke::new(2.0, PRIMARY);
+        v.hyperlink_color = PRIMARY;
+
+        let radius = CornerRadius::same(12);
+        let w = &mut v.widgets;
+        w.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
+        w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.noninteractive.corner_radius = radius;
+
+        w.inactive.bg_fill = DISABLED_FILL;
+        w.inactive.weak_bg_fill = CARD;
+        w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+        w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.inactive.corner_radius = radius;
+
+        w.hovered.bg_fill = PRIMARY;
+        w.hovered.weak_bg_fill = Color32::from_rgb(0xf4, 0xfb, 0xfa);
+        w.hovered.bg_stroke = Stroke::new(1.0, PRIMARY);
+        w.hovered.fg_stroke = Stroke::new(1.5, TEXT);
+        w.hovered.corner_radius = radius;
+
+        w.active.bg_fill = PRIMARY;
+        w.active.weak_bg_fill = Color32::from_rgb(0xe0, 0xf0, 0xed);
+        w.active.bg_stroke = Stroke::new(1.0, PRIMARY);
+        w.active.fg_stroke = Stroke::new(1.5, TEXT);
+        w.active.corner_radius = radius;
+
+        w.open.weak_bg_fill = CARD;
+        w.open.bg_stroke = Stroke::new(1.0, PRIMARY);
+        w.open.corner_radius = radius;
+    });
+}

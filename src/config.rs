@@ -1,6 +1,4 @@
-//! Uygulama sabitleri. Sonraki gorevler bunlari tuketir; o zamana kadar
-//! kullanilmayanlar icin dead_code uyarisi kapatilir.
-#![allow(dead_code)]
+//! Uygulama sabitleri.
 
 use std::time::Duration;
 

@@ -5,11 +5,9 @@ use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 /// Sleep Windows'ta varsayılan ~15.6 ms çözünürlükle uyur; bu karakter aralıklarını
 /// düzensizleştirir ve RDP'de kayba yol açar. Yaşadığı sürece sistem zamanlayıcı
 /// çözünürlüğünü 1 ms'e çeker.
-#[allow(dead_code)] // Task 4 kullanacak
 pub struct TimerResolution;
 
 impl TimerResolution {
-    #[allow(dead_code)] // Task 4 kullanacak
     pub fn new() -> Self {
         // SAFETY: yan etkisi yalnızca sistem zamanlayıcısıdır; Drop'ta eşlenir.
         unsafe {
