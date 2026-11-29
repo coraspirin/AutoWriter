@@ -6,6 +6,7 @@ mod hotkey;
 mod settings;
 mod text;
 mod typing;
+mod updater;
 mod win;
 
 struct App;
