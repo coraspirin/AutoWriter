@@ -81,7 +81,6 @@ pub struct AutoWriterApp {
     msg_tx: Sender<AppMsg>,
     msg_rx: Receiver<AppMsg>,
     typing_rx: Option<Receiver<TypingEvent>>,
-    progress: Option<(usize, usize)>,
     next_tick: Option<Instant>,
     update_check_at: Option<Instant>,
     update: UpdateState,
@@ -146,7 +145,6 @@ impl AutoWriterApp {
             msg_tx,
             msg_rx,
             typing_rx: None,
-            progress: None,
             next_tick: None,
             update_check_at: Some(Instant::now() + UPDATE_CHECK_DELAY),
             update: UpdateState::default(),
@@ -207,14 +205,13 @@ impl AutoWriterApp {
 
     fn set_progress(&mut self, done: usize, total: usize) {
         if total == 0 {
-            self.progress = None;
             return;
         }
-        self.progress = Some((done, total));
+        // Sayaç ve kalan süre ekrandaki kartta; durum satırı kısa kalır.
+        self.overlay.show_progress(done, total, self.settings.cps);
         // Durdurma/kapatma isteğinden sonra "Durduruluyor..." yazısı ezilmesin.
         if !self.cancel.load(Ordering::Relaxed) {
-            let remaining = (total - done) / self.settings.cps.max(1) as usize;
-            self.flow.status = format!("{done}/{total} karakter · ~{remaining} sn kaldı");
+            self.flow.status = "Yazılıyor…".to_string();
         }
     }
 
@@ -256,7 +253,7 @@ impl AutoWriterApp {
             h.disarm();
         }
         self.typing_rx = None;
-        self.progress = None;
+        self.overlay.hide();
         self.cancel.store(false, Ordering::Relaxed);
         self.focus.release_target();
         let effects = self.flow.finished(ok, message.clone(), cancelled);
@@ -533,7 +530,6 @@ impl eframe::App for AutoWriterApp {
                 } else {
                     StatusTone::Idle
                 },
-                progress: self.progress,
                 update: &self.update.view,
             },
         );

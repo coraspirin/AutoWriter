@@ -1,7 +1,7 @@
-//! Geri sayım kartı: odak almayan, fareyi geçiren, en üstte duran ham Win32
-//! penceresi. UI iş parçacığında yaşar; çizim `WM_PAINT` içinde GDI ile.
+//! Geri sayım / ilerleme kartı: odak almayan, fareyi geçiren, en üstte duran
+//! ham Win32 penceresi. UI iş parçacığında yaşar; çizim `WM_PAINT` içinde GDI ile.
 
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -16,14 +16,15 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetSystemMetrics,
-    GetWindowLongPtrW, RegisterClassExW, SetLayeredWindowAttributes, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    IsWindowVisible, RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
+    HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CLASS_NAME: PCWSTR = w!("AutoWriterCountdownOverlay");
 const TITLE: &str = "Yazma başlayacak";
+const PROGRESS_TITLE: &str = "Yazılıyor";
 
 /// Mantıksal boyutlar (96 DPI); ekran DPI'sına göre ölçeklenir.
 const CARD_WIDTH: i32 = 220;
@@ -35,6 +36,13 @@ const TITLE_PT: i32 = 11;
 /// Ekran kenarına uzaklık (Python ile aynı).
 const CORNER_MARGIN: i32 = 28;
 const NUMBER_PT: i32 = 32;
+/// İlerleme kartı (mantıksal boyutlar).
+const PROGRESS_WIDTH: i32 = 250;
+const PROGRESS_HEIGHT: i32 = 136;
+const COUNT_PT: i32 = 18;
+const HINT_PT: i32 = 9;
+const BAR_MARGIN_X: i32 = 26;
+const BAR_HEIGHT: i32 = 6;
 
 /// Köşelerin saydam görünmesi için renk anahtarı (kartta kullanılmaz).
 const KEY_COLOR: COLORREF = rgb(255, 0, 255);
@@ -43,11 +51,32 @@ const CARD_FILL: COLORREF = rgb(15, 23, 42);
 const CARD_BORDER: COLORREF = rgb(56, 65, 84);
 const TITLE_COLOR: COLORREF = rgb(0xe2, 0xe8, 0xf0);
 const NUMBER_COLOR: COLORREF = rgb(255, 255, 255);
+const HINT_COLOR: COLORREF = rgb(0x94, 0xa3, 0xb8);
+const BAR_TRACK: COLORREF = rgb(51, 65, 85);
+/// Ana tema rengi (#D04C36).
+const BAR_FILL: COLORREF = rgb(0xd0, 0x4c, 0x36);
 /// rgba(.., 230) karşılığı pencere saydamlığı.
 const CARD_ALPHA: u8 = 230;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
+}
+
+/// Kartta gösterilen içerik. `wnd_proc` aynı (UI) iş parçacığında okur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Content {
+    Countdown(u32),
+    Progress { done: usize, total: usize, cps: u32 },
+}
+
+static CONTENT: Mutex<Content> = Mutex::new(Content::Countdown(0));
+
+fn content() -> Content {
+    *CONTENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_content(c: Content) {
+    *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = c;
 }
 
 pub struct Overlay {
@@ -107,26 +136,49 @@ impl Overlay {
         self.hwnd.0 as isize
     }
 
-    /// Sayıyı gösterir; odak çalmaz.
+    /// Geri sayım sayısını gösterir; odak çalmaz.
     pub fn show(&self, n: u32) {
+        set_content(Content::Countdown(n));
+        self.present(CARD_WIDTH, CARD_HEIGHT, true);
+    }
+
+    /// Yazma ilerlemesini gösterir. İlk çağrıda kart köşeye yerleşir;
+    /// sonrakiler yalnızca yeniden çizer (imleç taşınsa da kart yerinde kalır).
+    pub fn show_progress(&self, done: usize, total: usize, cps: u32) {
+        let c = Content::Progress { done, total, cps };
+        let placed = matches!(content(), Content::Progress { .. }) && self.visible();
+        if placed && content() == c {
+            return;
+        }
+        set_content(c);
+        self.present(PROGRESS_WIDTH, PROGRESS_HEIGHT, !placed);
+    }
+
+    fn visible(&self) -> bool {
+        // SAFETY: salt okunur sorgu.
+        !self.hwnd.is_invalid() && unsafe { IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    fn present(&self, width: i32, height: i32, place: bool) {
         if self.hwnd.is_invalid() {
             return;
         }
         // SAFETY: pencere bu nesneye ait ve canlı.
         unsafe {
-            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, n as isize);
-            let scale = |v: i32| v * dpi(None) / 96;
-            let (w, h) = (scale(CARD_WIDTH), scale(CARD_HEIGHT));
-            // Python `_move_to_corner`: imlecin bulunduğu ekranın çalışma
-            // alanının (görev çubuğu hariç) sağ alt köşesi. Her gösterimde
-            // yeniden hesaplanır; imleç çalıştırmalar arasında taşınmış olabilir.
-            let work = work_area_under_cursor();
-            let margin = scale(CORNER_MARGIN);
-            let x = work.right - w - margin;
-            let y = work.bottom - h - margin;
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            let _ = InvalidateRect(Some(self.hwnd), None, true);
+            if place {
+                let scale = |v: i32| v * dpi(None) / 96;
+                let (w, h) = (scale(width), scale(height));
+                // Python `_move_to_corner`: imlecin bulunduğu ekranın çalışma
+                // alanının (görev çubuğu hariç) sağ alt köşesi. Her gösterimde
+                // yeniden hesaplanır; imleç çalıştırmalar arasında taşınmış olabilir.
+                let work = work_area_under_cursor();
+                let margin = scale(CORNER_MARGIN);
+                let x = work.right - w - margin;
+                let y = work.bottom - h - margin;
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
             let _ = UpdateWindow(self.hwnd);
         }
     }
@@ -252,14 +304,28 @@ unsafe fn paint(hwnd: HWND) {
     let _ = DeleteObject(HGDIOBJ::from(pen));
 
     SetBkMode(hdc, TRANSPARENT);
-    let top = scale(PADDING_Y);
-    let title_bottom = top + scale(TITLE_HEIGHT);
-    let mut title_rect = RECT {
+    match content() {
+        Content::Countdown(n) => paint_countdown(hdc, &client, n),
+        Content::Progress { done, total, cps } => paint_progress(hdc, &client, done, total, cps),
+    }
+
+    let _ = EndPaint(hwnd, &ps);
+}
+
+/// Yatay şerit: kartın tam genişliğinde, `top`'tan `height` yüksekliğinde.
+fn row(client: &RECT, top: i32, height: i32) -> RECT {
+    RECT {
         left: 0,
         top,
         right: client.right,
-        bottom: title_bottom,
-    };
+        bottom: top + height,
+    }
+}
+
+unsafe fn paint_countdown(hdc: HDC, client: &RECT, n: u32) {
+    let scale = |v: i32| v * dpi(Some(hdc)) / 96;
+    let top = scale(PADDING_Y);
+    let mut title_rect = row(client, top, scale(TITLE_HEIGHT));
     draw_text(
         hdc,
         TITLE,
@@ -268,13 +334,10 @@ unsafe fn paint(hwnd: HWND) {
         TITLE_COLOR,
         &mut title_rect,
     );
-
-    let n = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     let mut number_rect = RECT {
-        left: 0,
-        top: title_bottom,
-        right: client.right,
+        top: title_rect.bottom,
         bottom: client.bottom - scale(PADDING_Y),
+        ..*client
     };
     draw_text(
         hdc,
@@ -284,8 +347,82 @@ unsafe fn paint(hwnd: HWND) {
         NUMBER_COLOR,
         &mut number_rect,
     );
+}
 
-    let _ = EndPaint(hwnd, &ps);
+unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, cps: u32) {
+    let scale = |v: i32| v * dpi(Some(hdc)) / 96;
+    let percent = (done * 100).checked_div(total).unwrap_or(0);
+    let mut title = row(client, scale(18), scale(22));
+    draw_text(
+        hdc,
+        &format!("{PROGRESS_TITLE} · %{percent}"),
+        TITLE_PT,
+        FW_SEMIBOLD.0,
+        TITLE_COLOR,
+        &mut title,
+    );
+    let mut count = row(client, scale(42), scale(34));
+    draw_text(
+        hdc,
+        &format!("{} / {}", group_thousands(done), group_thousands(total)),
+        COUNT_PT,
+        FW_BOLD.0,
+        NUMBER_COLOR,
+        &mut count,
+    );
+
+    let (left, right) = (scale(BAR_MARGIN_X), client.right - scale(BAR_MARGIN_X));
+    let (top, height) = (scale(84), scale(BAR_HEIGHT));
+    rounded_bar(hdc, left, right, top, height, BAR_TRACK);
+    if done > 0 && total > 0 {
+        let width = ((right - left) as f64 * done.min(total) as f64 / total as f64) as i32;
+        rounded_bar(hdc, left, left + width.max(height), top, height, BAR_FILL);
+    }
+
+    let mut hint = row(client, scale(98), scale(20));
+    let remaining = total.saturating_sub(done) / cps.max(1) as usize;
+    draw_text(
+        hdc,
+        &format!("{} · F10 durdurur", format_remaining(remaining)),
+        HINT_PT,
+        FW_SEMIBOLD.0,
+        HINT_COLOR,
+        &mut hint,
+    );
+}
+
+unsafe fn rounded_bar(hdc: HDC, left: i32, right: i32, top: i32, height: i32, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_brush = SelectObject(hdc, brush.into());
+    let old_pen = SelectObject(hdc, pen.into());
+    let _ = RoundRect(hdc, left, top, right, top + height, height, height);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ::from(brush));
+    let _ = DeleteObject(HGDIOBJ::from(pen));
+}
+
+/// 22359 → "22.359" (Türkçe binlik ayırıcı).
+fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Kalan süre: "~45 sn kaldı", "~9 dk 16 sn kaldı".
+fn format_remaining(secs: usize) -> String {
+    if secs < 60 {
+        format!("~{secs} sn kaldı")
+    } else {
+        format!("~{} dk {} sn kaldı", secs / 60, secs % 60)
+    }
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -299,4 +436,27 @@ unsafe extern "system" fn wnd_proc(
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_thousands_with_dots() {
+        assert_eq!(group_thousands(0), "0");
+        assert_eq!(group_thousands(84), "84");
+        assert_eq!(group_thousands(999), "999");
+        assert_eq!(group_thousands(1000), "1.000");
+        assert_eq!(group_thousands(22359), "22.359");
+        assert_eq!(group_thousands(1234567), "1.234.567");
+    }
+
+    #[test]
+    fn formats_remaining_time() {
+        assert_eq!(format_remaining(0), "~0 sn kaldı");
+        assert_eq!(format_remaining(59), "~59 sn kaldı");
+        assert_eq!(format_remaining(60), "~1 dk 0 sn kaldı");
+        assert_eq!(format_remaining(556), "~9 dk 16 sn kaldı");
+    }
 }

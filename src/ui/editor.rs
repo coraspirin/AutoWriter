@@ -2,8 +2,8 @@
 //! verilen modeli çizer ve kullanıcının istediği eylemleri döndürür.
 
 use eframe::egui::{
-    self, Align, Button, Color32, ComboBox, CornerRadius, Frame, Id, Layout, Margin, ProgressBar,
-    RichText, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
+    self, Align, Button, Color32, ComboBox, CornerRadius, Frame, Id, Layout, Margin, RichText,
+    ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
 };
 
 use super::{icons, theme};
@@ -60,8 +60,6 @@ pub struct EditorView<'a> {
     pub status: &'a str,
     pub busy: bool,
     pub tone: StatusTone,
-    /// (yazılan, toplam) karakter; yazma sürerken.
-    pub progress: Option<(usize, usize)>,
     pub update: &'a UpdateView,
 }
 
@@ -75,14 +73,8 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
             ui.spacing_mut().item_spacing.y = 8.0;
             header(ui, view.update, &mut actions);
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                footer(
-                    ui,
-                    view.status,
-                    (view.busy, view.tone),
-                    view.progress,
-                    &mut actions,
-                );
-                ui.add_space(4.0); // şerit ile alt çubuk arası 12 px (8 + 4)
+                footer(ui, view.status, (view.busy, view.tone), &mut actions);
+                ui.add_space(12.0); // şerit ile alt çubuk arası 20 px (8 + 12)
                 settings_strip(ui, view.settings, &mut actions);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     text_area(ui, view.text);
@@ -318,8 +310,15 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 ui.spacing_mut().slider_width = (ui.available_width() - 410.0).clamp(90.0, 220.0);
                 let slider = Slider::new(&mut settings.cps, TYPE_CPS_MIN..=SAFE_PROFILE.cps_max)
                     .show_value(false)
+                    .trailing_fill(true)
                     .step_by(1.0);
-                let response = ui.add(slider);
+                // Dolgu `selection.bg_fill` rengini kullanır; kaydırıcıda ana renk olsun.
+                let response = ui
+                    .scope(|ui| {
+                        ui.visuals_mut().selection.bg_fill = theme::PRIMARY;
+                        ui.add(slider)
+                    })
+                    .inner;
                 // Kayıt yalnızca değer gerçekten değiştiyse ve sürükleme bittiğinde yazılır.
                 let pending = Id::unique("cps_pending");
                 if response.changed() {
@@ -391,13 +390,7 @@ fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
     changed
 }
 
-fn footer(
-    ui: &mut Ui,
-    status: &str,
-    (busy, tone): (bool, StatusTone),
-    progress: Option<(usize, usize)>,
-    actions: &mut Vec<Action>,
-) {
+fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: &mut Vec<Action>) {
     let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -435,20 +428,6 @@ fn footer(
                     egui::Label::new(RichText::new(status).size(13.0).color(theme::DARK_TEXT))
                         .truncate(),
                 );
-                if let Some((done, total)) = progress.filter(|&(_, t)| t > 0) {
-                    ui.add(
-                        ProgressBar::new(done as f32 / total as f32)
-                            .desired_width(120.0)
-                            .desired_height(6.0)
-                            .fill(theme::PRIMARY)
-                            .corner_radius(CornerRadius::same(3)),
-                    );
-                    ui.label(
-                        RichText::new(format!("{done} / {total}"))
-                            .size(12.5)
-                            .color(theme::MUTED),
-                    );
-                }
             });
         }
     });

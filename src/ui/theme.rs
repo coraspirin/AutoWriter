@@ -21,6 +21,8 @@ pub const TEXT: Color32 = Color32::from_rgb(0x2b, 0x22, 0x20);
 pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
 pub const ERROR: Color32 = Color32::from_rgb(0x9f, 0x1d, 0x14);
 pub const HOVER_FILL: Color32 = PRIMARY_TINT;
+/// Metin seçimi zemini.
+pub const SELECTION: Color32 = Color32::from_rgb(0xf6, 0xcc, 0xc3);
 pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xe9, 0xe4, 0xe2);
 
 /// "Güncelle" düğmesi (amber).
@@ -104,8 +106,10 @@ pub fn apply(ctx: &egui::Context) {
         v.extreme_bg_color = CARD;
         v.text_edit_bg_color = Some(CARD);
         v.faint_bg_color = BG;
-        v.selection.bg_fill = PRIMARY;
-        v.selection.stroke = Stroke::new(2.0, PRIMARY);
+        // Seçili metin `selection.stroke` rengiyle çizilir: zemin açık ton,
+        // yazı koyu kalmalı (ikisi de ana renk olunca seçim okunmuyordu).
+        v.selection.bg_fill = SELECTION;
+        v.selection.stroke = Stroke::new(1.0, TEXT);
         v.hyperlink_color = PRIMARY;
 
         let radius = CornerRadius::same(8);
