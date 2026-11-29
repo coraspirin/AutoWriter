@@ -4,21 +4,22 @@
 use std::sync::Once;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
-    FillRect, GetDeviceCaps, InvalidateRect, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    UpdateWindow, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FONT_QUALITY, FW_BOLD, FW_SEMIBOLD, HDC, HGDIOBJ,
-    LOGPIXELSX, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    FillRect, GetDeviceCaps, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, RoundRect,
+    SelectObject, SetBkMode, SetTextColor, UpdateWindow, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_PITCH, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FONT_QUALITY,
+    FW_BOLD, FW_SEMIBOLD, HDC, HGDIOBJ, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowLongPtrW,
-    RegisterClassExW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWLP_USERDATA, HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-    SW_HIDE, SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetSystemMetrics,
+    GetWindowLongPtrW, RegisterClassExW, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, LWA_ALPHA, LWA_COLORKEY, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CLASS_NAME: PCWSTR = w!("AutoWriterCountdownOverlay");
@@ -31,6 +32,8 @@ const CARD_RADIUS: i32 = 44;
 const PADDING_Y: i32 = 20;
 const TITLE_HEIGHT: i32 = 26;
 const TITLE_PT: i32 = 11;
+/// Ekran kenarına uzaklık (Python ile aynı).
+const CORNER_MARGIN: i32 = 28;
 const NUMBER_PT: i32 = 32;
 
 /// Köşelerin saydam görünmesi için renk anahtarı (kartta kullanılmaz).
@@ -114,8 +117,13 @@ impl Overlay {
             SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, n as isize);
             let scale = |v: i32| v * dpi(None) / 96;
             let (w, h) = (scale(CARD_WIDTH), scale(CARD_HEIGHT));
-            let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-            let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+            // Python `_move_to_corner`: imlecin bulunduğu ekranın çalışma
+            // alanının (görev çubuğu hariç) sağ alt köşesi. Her gösterimde
+            // yeniden hesaplanır; imleç çalıştırmalar arasında taşınmış olabilir.
+            let work = work_area_under_cursor();
+            let margin = scale(CORNER_MARGIN);
+            let x = work.right - w - margin;
+            let y = work.bottom - h - margin;
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(Some(self.hwnd), None, true);
@@ -139,6 +147,30 @@ impl Drop for Overlay {
             // SAFETY: pencereyi oluşturan iş parçacığındayız.
             unsafe {
                 let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+/// İmlecin altındaki (yoksa birincil) ekranın çalışma alanı.
+fn work_area_under_cursor() -> RECT {
+    // SAFETY: yalnızca yerel yapılara yazan sorgular.
+    unsafe {
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
             }
         }
     }
