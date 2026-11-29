@@ -1,0 +1,67 @@
+//! Uygulama sabitleri. Sonraki gorevler bunlari tuketir; o zamana kadar
+//! kullanilmayanlar icin dead_code uyarisi kapatilir.
+#![allow(dead_code)]
+
+use std::time::Duration;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const GITHUB_REPO: &str = "coraspirin/AutoWriter";
+pub const UPDATE_CHECK_DELAY: Duration = Duration::from_millis(3000);
+
+pub const APP_NAME: &str = "Coraspirin Auto Writer";
+pub const WINDOW_TITLE: &str = "Coraspirin | Auto Writer";
+
+pub const WINDOW_MIN_WIDTH: f32 = 640.0;
+pub const WINDOW_MIN_HEIGHT: f32 = 580.0;
+
+pub const FOCUS_POLL: Duration = Duration::from_millis(250);
+pub const COUNTDOWN_SECONDS: u32 = 4;
+
+/// Yazma zamanlama ayarlari.
+///
+/// `key_hold`: tus bas/birak arasindaki bekleme (RDP icin gerekli).
+/// `line_break_extra`: satir sonlarinda ek bekleme.
+/// `burst_size` / `burst_pause`: her N karakterde kisa mola. 0 = kapali.
+#[derive(Debug, Clone, Copy)]
+pub struct TypingProfile {
+    pub cps_max: u32,
+    pub cps_default: u32,
+    pub key_hold: Duration,
+    pub line_break_extra: Duration,
+    pub burst_size: usize,
+    pub burst_pause: Duration,
+}
+
+/// Hiz karakter/saniye olarak ifade edilir.
+pub const TYPE_CPS_MIN: u32 = 5;
+
+pub const SAFE_PROFILE: TypingProfile = TypingProfile {
+    cps_max: 40,
+    cps_default: 25,
+    key_hold: Duration::from_millis(12),
+    line_break_extra: Duration::from_millis(150),
+    burst_size: 50,
+    burst_pause: Duration::from_millis(100),
+};
+
+/// (anahtar, etiket, KLID). `None` = bu bilgisayarin duzeni.
+pub const TARGET_LAYOUTS: &[(&str, &str, Option<&str>)] = &[
+    ("auto", "Otomatik", None),
+    ("tr_q", "TR-Q", Some("0000041F")),
+    ("us", "US-US", Some("00000409")),
+];
+pub const TARGET_LAYOUT_DEFAULT: &str = "auto";
+
+/// Tab'lar yazmadan once her zaman bu kadar bosluga cevrilir.
+pub const TAB_WIDTH: usize = 4;
+
+/// Kod editorlerinin Enter sonrasi ekledigi otomatik girintiyi temizle.
+pub const CLEAR_AUTO_INDENT_DEFAULT: bool = true;
+
+/// Ilerleme bildirimleri en az bu aralikla gonderilir.
+pub const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Durdur icin global kisayol (F10).
+pub const HOTKEY_ID_STOP: i32 = 2;
+pub const VK_F10: u32 = 0x79;
+pub const HOTKEY_STOP_LABEL: &str = "F10";

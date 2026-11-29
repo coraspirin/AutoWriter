@@ -1,1 +1,0 @@
-"""Auto Writer application package."""
