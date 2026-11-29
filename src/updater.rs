@@ -24,7 +24,7 @@ const USER_AGENT: &str = "AutoWriter-Updater";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_CHUNK_BYTES: usize = 256 * 1024;
 const WAIT_TIMEOUT_MS: u32 = 15_000;
-const OLD_DELETE_TRIES: u32 = 10;
+const OLD_DELETE_TRIES: u32 = 100;
 const OLD_DELETE_DELAY: Duration = Duration::from_millis(300);
 
 /// Yeni sürece "eski süreç şu PID; kapanmasını bekle" demek için kullanılır.
@@ -369,13 +369,18 @@ pub fn finish_pending_update(args: &[String]) {
         return;
     };
     let old = old_path(&current);
-    for _ in 0..OLD_DELETE_TRIES {
-        match fs::remove_file(&old) {
-            Ok(()) => return,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(_) => std::thread::sleep(OLD_DELETE_DELAY),
+    // Python (PyInstaller onefile) sürümünden gelindiğinde eski exe'yi tutan
+    // başlatıcı süreç, pencereli süreçten birkaç saniye sonra kapanır; silme
+    // arka planda denenmeye devam eder ki açılış beklemesin.
+    std::thread::spawn(move || {
+        for _ in 0..OLD_DELETE_TRIES {
+            match fs::remove_file(&old) {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(OLD_DELETE_DELAY),
+            }
         }
-    }
+    });
 }
 
 fn wait_for_process_exit(pid: u32) {
