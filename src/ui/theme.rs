@@ -7,19 +7,21 @@ use eframe::egui::{
     Theme,
 };
 
-pub const PRIMARY: Color32 = Color32::from_rgb(0x0f, 0x76, 0x6e);
-pub const BG: Color32 = Color32::from_rgb(0xee, 0xf4, 0xf3);
+pub const PRIMARY: Color32 = Color32::from_rgb(0xd0, 0x4c, 0x36);
+pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0xb6, 0x3f, 0x2c);
+pub const PRIMARY_TINT: Color32 = Color32::from_rgb(0xfb, 0xea, 0xe6);
+pub const BG: Color32 = Color32::from_rgb(0xf6, 0xf4, 0xf3);
 pub const CARD: Color32 = Color32::WHITE;
-pub const BORDER: Color32 = Color32::from_rgb(0xc4, 0xd7, 0xd5);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(0xd6, 0xe5, 0xe3);
-pub const DIVIDER: Color32 = Color32::from_rgb(0xdb, 0xe8, 0xe6);
-pub const MUTED: Color32 = Color32::from_rgb(0x6c, 0x84, 0x81);
-pub const DARK_TEXT: Color32 = Color32::from_rgb(0x48, 0x64, 0x63);
-pub const TEXT: Color32 = Color32::from_rgb(0x10, 0x2a, 0x2c);
+pub const BORDER: Color32 = Color32::from_rgb(0xe2, 0xdc, 0xda);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(0xe2, 0xdc, 0xda);
+pub const DIVIDER: Color32 = Color32::from_rgb(0xec, 0xe7, 0xe5);
+pub const MUTED: Color32 = Color32::from_rgb(0x7a, 0x6f, 0x6c);
+pub const DARK_TEXT: Color32 = Color32::from_rgb(0x4a, 0x3f, 0x3c);
+pub const TEXT: Color32 = Color32::from_rgb(0x2b, 0x22, 0x20);
 pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
-pub const ERROR: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
-pub const HOVER_FILL: Color32 = Color32::from_rgb(0xf4, 0xfb, 0xfa);
-pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xe4);
+pub const ERROR: Color32 = Color32::from_rgb(0x9f, 0x1d, 0x14);
+pub const HOVER_FILL: Color32 = PRIMARY_TINT;
+pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xe9, 0xe4, 0xe2);
 
 /// "Güncelle" düğmesi (amber).
 pub const UPDATE_FILL: Color32 = Color32::from_rgb(0xff, 0xf7, 0xed);
@@ -118,14 +120,14 @@ pub fn apply(ctx: &egui::Context) {
         w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
         w.inactive.corner_radius = radius;
 
-        w.hovered.bg_fill = PRIMARY;
-        w.hovered.weak_bg_fill = Color32::from_rgb(0xf4, 0xfb, 0xfa);
+        w.hovered.bg_fill = PRIMARY_HOVER;
+        w.hovered.weak_bg_fill = PRIMARY_TINT;
         w.hovered.bg_stroke = Stroke::new(1.0, PRIMARY);
         w.hovered.fg_stroke = Stroke::new(1.5, TEXT);
         w.hovered.corner_radius = radius;
 
-        w.active.bg_fill = PRIMARY;
-        w.active.weak_bg_fill = Color32::from_rgb(0xe0, 0xf0, 0xed);
+        w.active.bg_fill = PRIMARY_HOVER;
+        w.active.weak_bg_fill = Color32::from_rgb(0xf5, 0xd5, 0xce);
         w.active.bg_stroke = Stroke::new(1.0, PRIMARY);
         w.active.fg_stroke = Stroke::new(1.5, TEXT);
         w.active.corner_radius = radius;
