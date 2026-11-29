@@ -144,6 +144,9 @@ fn send_char(
         '\n' => {
             out.special(Special::Enter, hold)?;
             if opts.clear_auto_indent {
+                // Enter da kelime sonudur: editörün otomatik düzeltmesi bitmeden
+                // Shift+Home/Delete gelirse satır bozulabilir.
+                std::thread::sleep(opts.profile.word_break_extra);
                 // Editörün otomatik girintisini seç ve sil; merdiven etkisi oluşmasın.
                 out.special(Special::ShiftHome, hold)?;
                 out.special(Special::Delete, hold)?;
@@ -182,6 +185,7 @@ fn type_loop(
     let burst = opts.profile.burst_size;
     let mut last_emit: Option<Instant> = None;
     let mut next_send = Instant::now();
+    let mut prev: Option<char> = None;
 
     for (i, ch) in text.chars().enumerate() {
         let index = i + 1;
@@ -189,12 +193,21 @@ fn type_loop(
         if !focus_ok() {
             return Err(TypingError::Cancelled(MSG_FOCUS_LOST.to_string()));
         }
+        if ch == '\n' && prev.is_some_and(|p| !p.is_whitespace()) {
+            // Kelimeyi bitiren Enter: son harf editörde işlenmeden Enter gelirse
+            // (Notepad'in yazım denetimi meşgulken) harf yeni satıra kayabiliyor.
+            next_send += opts.profile.word_break_extra;
+        }
         wait_until(next_send, cancel)?;
 
         let mut extra = send_char(out, ch, dead_keys, opts)?;
         if burst != 0 && index % burst == 0 {
             extra += opts.profile.burst_pause;
         }
+        if ch == ' ' && prev.is_some_and(|p| !p.is_whitespace()) {
+            extra += opts.profile.word_break_extra;
+        }
+        prev = Some(ch);
 
         let now = Instant::now();
         if index == total
@@ -389,6 +402,7 @@ mod tests {
             profile: TypingProfile {
                 burst_size: 0,
                 line_break_extra: Duration::ZERO,
+                word_break_extra: Duration::ZERO,
                 key_hold: Duration::ZERO,
                 ..SAFE_PROFILE
             },
@@ -501,6 +515,27 @@ mod tests {
         let c = AtomicBool::new(false);
         let (_, p) = run(&mut r, "hello", &[], &opts(true), &c, &|| true);
         assert_eq!(p.last(), Some(&(5, 5)));
+    }
+
+    #[test]
+    fn word_break_extra_only_after_word_ending_space() {
+        let mut o = opts(false);
+        o.profile.word_break_extra = Duration::from_millis(40);
+        let c = AtomicBool::new(false);
+
+        // İki kelime sonu boşluğu ("a ", "b ") -> en az 80 ms.
+        let mut r = Recorder::new();
+        let start = Instant::now();
+        run(&mut r, "a b c", &[], &o, &c, &|| true).0.unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(80));
+
+        // Hizalama boşlukları: yalnızca ilk boşluk bekletir -> 200 ms'den çok az.
+        let mut r = Recorder::new();
+        let start = Instant::now();
+        run(&mut r, "x        y", &[], &o, &c, &|| true).0.unwrap();
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(40));
+        assert!(took < Duration::from_millis(200), "{took:?}");
     }
 
     #[test]

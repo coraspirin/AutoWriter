@@ -28,6 +28,10 @@ pub struct TypingProfile {
     pub line_break_extra: Duration,
     pub burst_size: usize,
     pub burst_pause: Duration,
+    /// Kelimeyi bitiren boşluktan sonra ek bekleme. Notepad'in yazım denetimi /
+    /// otomatik düzeltmesi kelime sonunda çalışır; araya giren tuşlar düşebilir
+    /// ya da bozulabilir. Ardışık boşluklarda (hizalama) yalnızca ilkine uygulanır.
+    pub word_break_extra: Duration,
 }
 
 /// Hiz karakter/saniye olarak ifade edilir.
@@ -40,6 +44,7 @@ pub const SAFE_PROFILE: TypingProfile = TypingProfile {
     line_break_extra: Duration::from_millis(150),
     burst_size: 50,
     burst_pause: Duration::from_millis(100),
+    word_break_extra: Duration::from_millis(80),
 };
 
 /// (anahtar, etiket, KLID). `None` = bu bilgisayarin duzeni.
