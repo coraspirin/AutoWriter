@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod focus;
+mod hotkey;
 mod text;
 mod typing;
 mod win;
