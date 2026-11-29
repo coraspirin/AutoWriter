@@ -75,7 +75,7 @@ pub struct AutoWriterApp {
     focus: FocusTracker,
     overlay: Overlay,
     /// Uygulama yaşadıkça kısayol kayıtlı kalır; düşünce kaydı kaldırılır.
-    _hotkey: Option<HotkeyHandle>,
+    hotkey: Option<HotkeyHandle>,
     cancel: Arc<AtomicBool>,
     own_hwnd: isize,
     msg_tx: Sender<AppMsg>,
@@ -140,7 +140,7 @@ impl AutoWriterApp {
             text: String::new(),
             focus,
             overlay,
-            _hotkey: hotkey,
+            hotkey,
             cancel,
             own_hwnd,
             msg_tx,
@@ -176,6 +176,9 @@ impl AutoWriterApp {
     }
 
     fn start_typing(&mut self, text: String) {
+        if let Some(h) = &self.hotkey {
+            h.arm();
+        }
         self.cancel.store(false, Ordering::Relaxed);
         self.focus.lock_target();
         self.set_progress(0, text.chars().count());
@@ -249,6 +252,9 @@ impl AutoWriterApp {
     }
 
     fn finish_typing(&mut self, ok: bool, message: String, cancelled: bool) {
+        if let Some(h) = &self.hotkey {
+            h.disarm();
+        }
         self.typing_rx = None;
         self.progress = None;
         self.cancel.store(false, Ordering::Relaxed);
