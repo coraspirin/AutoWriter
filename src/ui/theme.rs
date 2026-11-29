@@ -17,6 +17,7 @@ pub const MUTED: Color32 = Color32::from_rgb(0x6c, 0x84, 0x81);
 pub const DARK_TEXT: Color32 = Color32::from_rgb(0x48, 0x64, 0x63);
 pub const TEXT: Color32 = Color32::from_rgb(0x10, 0x2a, 0x2c);
 pub const WARNING: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
+pub const ERROR: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
 pub const HOVER_FILL: Color32 = Color32::from_rgb(0xf4, 0xfb, 0xfa);
 pub const DISABLED_FILL: Color32 = Color32::from_rgb(0xd7, 0xe6, 0xe4);
 

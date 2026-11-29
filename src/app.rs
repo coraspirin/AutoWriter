@@ -26,7 +26,7 @@ use crate::focus::FocusTracker;
 use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
 use crate::settings::{self, Settings, SETTINGS_PATH};
 use crate::typing::{run_typing, TypingEvent, TypingOptions};
-use crate::ui::editor::{self, Action, EditorView, UpdateView};
+use crate::ui::editor::{self, Action, EditorView, StatusTone, UpdateView};
 use crate::ui::overlay::Overlay;
 use crate::ui::theme;
 use crate::updater::{self, ReleaseInfo};
@@ -68,6 +68,8 @@ struct UpdateState {
 pub struct AutoWriterApp {
     ctx: egui::Context,
     flow: Flow,
+    /// Hata olarak işaretlenen durum metni; metin değişince ton Idle'a döner.
+    error_status: Option<String>,
     settings: Settings,
     text: String,
     focus: FocusTracker,
@@ -122,15 +124,18 @@ impl AutoWriterApp {
             })
             .ok()
         };
+        let mut error_status = None;
         if hotkey.is_none() {
             flow.status = format!(
                 "Uyarı: {HOTKEY_STOP_LABEL} kısayolu başka bir uygulama tarafından kullanılıyor."
             );
+            error_status = Some(flow.status.clone());
         }
 
         Self {
             ctx,
             flow,
+            error_status,
             settings: settings::load_from(SETTINGS_PATH),
             text: String::new(),
             focus,
@@ -250,6 +255,9 @@ impl AutoWriterApp {
         self.focus.release_target();
         let effects = self.flow.finished(ok, message.clone(), cancelled);
         let quitting = effects.contains(&Effect::Quit);
+        if !quitting && !ok && !cancelled {
+            self.error_status = Some(self.flow.status.clone());
+        }
         self.apply(effects);
         if !quitting && !ok && !cancelled {
             self.message_box(APP_NAME, &message, MB_OK | MB_ICONERROR);
@@ -512,6 +520,13 @@ impl eframe::App for AutoWriterApp {
                 settings: &mut self.settings,
                 status: &self.flow.status,
                 busy: self.flow.is_busy(),
+                tone: if self.error_status.as_deref() == Some(self.flow.status.as_str()) {
+                    StatusTone::Error
+                } else if self.flow.is_busy() {
+                    StatusTone::Busy
+                } else {
+                    StatusTone::Idle
+                },
                 progress: self.progress,
                 update: &self.update.view,
             },

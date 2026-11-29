@@ -46,11 +46,20 @@ pub enum Action {
     Update,
 }
 
+/// Durum noktasının rengini belirler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusTone {
+    Idle,
+    Busy,
+    Error,
+}
+
 pub struct EditorView<'a> {
     pub text: &'a mut String,
     pub settings: &'a mut Settings,
     pub status: &'a str,
     pub busy: bool,
+    pub tone: StatusTone,
     /// (yazılan, toplam) karakter; yazma sürerken.
     pub progress: Option<(usize, usize)>,
     pub update: &'a UpdateView,
@@ -66,7 +75,14 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
             ui.spacing_mut().item_spacing.y = 8.0;
             header(ui, view.update, &mut actions);
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                footer(ui, view.status, view.busy, view.progress, &mut actions);
+                footer(
+                    ui,
+                    view.status,
+                    (view.busy, view.tone),
+                    view.progress,
+                    &mut actions,
+                );
+                ui.add_space(4.0); // şerit ile alt çubuk arası 12 px (8 + 4)
                 settings_strip(ui, view.settings, &mut actions);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     text_area(ui, view.text);
@@ -378,13 +394,14 @@ fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
 fn footer(
     ui: &mut Ui,
     status: &str,
-    busy: bool,
+    (busy, tone): (bool, StatusTone),
     progress: Option<(usize, usize)>,
     actions: &mut Vec<Action>,
 ) {
-    ui.horizontal(|ui| {
+    let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        {
             let run = Button::new(
                 RichText::new("Çalıştır")
                     .font(theme::semibold(14.0))
@@ -408,7 +425,11 @@ fn footer(
                 icons::dot(
                     ui.painter(),
                     rect,
-                    if busy { theme::PRIMARY } else { theme::MUTED },
+                    match tone {
+                        StatusTone::Idle => theme::MUTED,
+                        StatusTone::Busy => theme::PRIMARY,
+                        StatusTone::Error => theme::ERROR,
+                    },
                 );
                 ui.add(
                     egui::Label::new(RichText::new(status).size(13.0).color(theme::DARK_TEXT))
@@ -429,6 +450,6 @@ fn footer(
                     );
                 }
             });
-        });
+        }
     });
 }
