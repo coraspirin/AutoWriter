@@ -5,7 +5,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE,
 };
 
-#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
 }
@@ -16,14 +15,12 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
-#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 pub fn is_window(h: isize) -> bool {
     // SAFETY: geçersiz tutamaç IsWindow için güvenlidir (false döner).
     unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
 }
 
 /// Simge durumundaki pencereyi geri yükler ve ön plana getirmeyi dener.
-#[allow(dead_code)] // Task 9 (tek örnek) kullanacak
 pub fn restore(h: isize) -> bool {
     let w = hwnd(h);
     // SAFETY: geçersiz tutamaçta çağrılar başarısız olur, tanımsız davranış yok.

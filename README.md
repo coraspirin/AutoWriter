@@ -1,39 +1,40 @@
 # Auto Writer
 
-Windows sistem tepsisinde çalışan, girilen metni aktif pencereye klavye ile yazıyormuş gibi gönderen bir masaüstü uygulaması.
-
-## Kurulum
-
-```powershell
-pip install -r requirements.txt
-python main.py
-```
+Girilen metni, odaktaki pencereye klavyeden yazılıyormuş gibi gönderen Windows masaüstü uygulaması. Rust ile yazılmıştır (egui/eframe); tek bir `.exe` olarak çalışır.
 
 ## Davranış
 
-- Uygulama başlangıçta sistem tepsisinde çalışır.
-- Tray menüsü içinde `Open` ve `Çıkış` seçenekleri vardır.
-- `Open` editör penceresini açar.
-- `Kapat` editörü gizler, uygulama tray'de çalışmaya devam eder.
-- `Çalıştır` editörü gizler, 4 saniyelik geri sayım gösterir ve süre sonunda o an odakta olan alana yazmaya başlar.
+- Sistem tepsisi yoktur: pencereyi kapatmak uygulamayı kapatır.
+- Uygulama tek örnek çalışır. İkinci kez açılırsa var olan pencere öne getirilir ve yeni örnek sessizce kapanır.
+- **Çalıştır** düğmesine basınca 4 saniyelik geri sayım başlar (sağ alt köşede gösterilir). Süre dolunca o an odakta olan alana yazılmaya başlanır.
+- **F10** yazmayı her yerden durdurur (pencere simge durumunda olsa bile).
+- **Hedef klavye**: yazılacak uygulamanın klavye düzenine göre karakterler gönderilir (otomatik algılama veya elle seçim).
+- **Otomatik girinti temizleme**: hedef editör satır başında kendiliğinden girinti ekliyorsa, bu girintiler temizlenerek metnin aslına uygun yazılması sağlanır. Ayarlardan kapatılabilir.
+- **Ayarlar**: yazma hızı, hedef klavye ve girinti temizleme ayarları kullanıcı profilinde saklanır.
+- **Güncellemeler**: açılışta GitHub Releases'teki son sürüm denetlenir. Yeni sürüm varsa **Güncelle** düğmesi çıkar; exe indirilir (SHA-256 ile doğrulanır), mevcut exe'nin yerine konur ve uygulama yeni sürümle yeniden açılır.
 
 ## Not
 
-Windows, yönetici olarak açılan uygulamalara normal yetkideki uygulamalardan klavye girdisi göndermeyi engelleyebilir. Hedef uygulama yönetici olarak çalışıyorsa bu uygulamayı da aynı yetki seviyesiyle çalıştırmanız gerekebilir.
+Windows, yönetici olarak çalışan uygulamalara normal yetkideki uygulamalardan klavye girdisi göndermeyi engelleyebilir. Hedef uygulama yönetici olarak çalışıyorsa bu uygulamayı da aynı yetkiyle çalıştırmanız gerekebilir.
 
-## Güncellemeler
+## Derleme
 
-Uygulama açılışta GitHub Releases'teki son sürümü kontrol eder. Daha yeni bir sürüm varsa sağ üstte **Güncelle** butonu çıkar. Butona basınca exe indirilir (SHA-256 ile doğrulanır), mevcut exe'nin yerine konur ve uygulama yeni sürümle yeniden açılır. Kaynaktan (`python main.py`) çalışırken buton sadece release sayfasını açar.
+```powershell
+cargo build --release
+```
 
-### Yeni sürüm yayınlama
+Çıktı: `target\release\autowriter.exe`
 
-1. `app/config.py` içindeki `APP_VERSION` değerini artırın (ör. `1.2.0`).
-2. Exe'yi derleyin:
+## Yeni sürüm yayınlama
+
+1. `Cargo.toml` içindeki `version` değerini artırın (ör. `2.1.0`).
+2. Derleyin:
    ```powershell
-   .venv\Scripts\python -m PyInstaller AutoWriter.spec --noconfirm --clean
+   cargo build --release
    ```
-3. Değişiklikleri commit/push edin, sonra release oluşturun (etiket `v` + sürüm olmalı ve release'e bir `.exe` eklenmeli):
+3. Değişiklikleri commit/push edin, sonra release oluşturun (etiket `v` + sürüm olmalı; asset adı `AutoWriter.exe` kalmalı):
    ```powershell
-   Copy-Item "dist\Auto Writer.exe" dist\AutoWriter.exe
-   gh release create v1.2.0 dist\AutoWriter.exe --title "v1.2.0" --notes "Değişiklikler..."
+   New-Item -ItemType Directory -Force dist | Out-Null
+   Copy-Item target\release\autowriter.exe dist\AutoWriter.exe
+   gh release create v2.1.0 dist\AutoWriter.exe --title "v2.1.0" --notes "Değişiklikler..."
    ```
