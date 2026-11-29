@@ -137,6 +137,18 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// İndirme için: toplam süre sınırı yok; bağlanma ve her okuma ayrı ayrı 15 sn
+/// (Python'daki `urlopen(timeout=15)` gibi), yavaş bağlantılar da güncelleyebilsin.
+fn download_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(None)
+        .timeout_connect(Some(REQUEST_TIMEOUT))
+        .timeout_per_read(Some(REQUEST_TIMEOUT))
+        .user_agent(USER_AGENT)
+        .build()
+        .into()
+}
+
 fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
     let fail = |e: &dyn std::fmt::Display| format!("Güncelleme bilgisi alınamadı: {e}");
@@ -194,7 +206,7 @@ fn download_to(
     partial: &Path,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<(u64, String), String> {
-    let mut response = agent()
+    let mut response = download_agent()
         .get(&rel.asset_url)
         .header("Accept", "application/octet-stream")
         .call()
