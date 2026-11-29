@@ -127,10 +127,67 @@ pub fn can_self_install() -> bool {
     !cfg!(debug_assertions)
 }
 
-fn agent() -> ureq::Agent {
+/// `ProxyServer` değerinden (`host:port` veya `http=h:p;https=h:p`) ureq için
+/// proxy adresi çıkarır. https girdisi tercih edilir, yoksa http, yoksa düz adres.
+fn parse_proxy_server(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let pick = |scheme: &str| {
+        value.split(';').find_map(|part| {
+            let (key, addr) = part.split_once('=')?;
+            key.trim().eq_ignore_ascii_case(scheme).then(|| addr.trim())
+        })
+    };
+    let addr = if value.contains('=') {
+        pick("https").or_else(|| pick("http"))?
+    } else {
+        value
+    };
+    if addr.is_empty() {
+        return None;
+    }
+    Some(if addr.contains("://") {
+        addr.to_string()
+    } else {
+        format!("http://{addr}")
+    })
+}
+
+/// Windows Internet Ayarları'ndaki sistem proxy'si (PAC/WPAD desteklenmez).
+fn system_proxy() -> Option<ureq::Proxy> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    let key = winreg::RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            KEY_READ,
+        )
+        .ok()?;
+    let enabled: u32 = key.get_value("ProxyEnable").ok()?;
+    if enabled != 1 {
+        return None;
+    }
+    let server: String = key.get_value("ProxyServer").ok()?;
+    ureq::Proxy::new(&parse_proxy_server(&server)?).ok()
+}
+
+/// Ortak ayarlar: Windows sertifika deposu ve (ortam değişkeni yoksa) sistem proxy'si.
+fn base_config() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    let proxy = ureq::Proxy::try_from_env().or_else(system_proxy);
     ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .proxy(proxy)
         .user_agent(USER_AGENT)
+}
+
+fn agent() -> ureq::Agent {
+    base_config()
+        .timeout_global(Some(REQUEST_TIMEOUT))
         .build()
         .into()
 }
@@ -138,11 +195,10 @@ fn agent() -> ureq::Agent {
 /// İndirme için: toplam süre sınırı yok; bağlanma ve her okuma ayrı ayrı 15 sn
 /// (Python'daki `urlopen(timeout=15)` gibi), yavaş bağlantılar da güncelleyebilsin.
 fn download_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    base_config()
         .timeout_global(None)
         .timeout_connect(Some(REQUEST_TIMEOUT))
         .timeout_per_read(Some(REQUEST_TIMEOUT))
-        .user_agent(USER_AGENT)
         .build()
         .into()
 }
@@ -251,11 +307,23 @@ pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(replace_failed(e)),
         _ => {}
     }
-    fs::rename(&current, &old).map_err(replace_failed)?;
+    // Farklı sürücüdeki %TEMP% için önce exe'nin yanına kopyala; aynı klasörde
+    // yeniden adlandırma atomiktir.
+    let staged = staged_path(&current);
+    let _ = fs::remove_file(&staged);
+    if let Err(e) = fs::copy(new_exe, &staged) {
+        let _ = fs::remove_file(&staged);
+        return Err(replace_failed(e));
+    }
+    if let Err(e) = fs::rename(&current, &old) {
+        let _ = fs::remove_file(&staged);
+        return Err(replace_failed(e));
+    }
 
-    if let Err(e) = fs::rename(new_exe, &current) {
+    if let Err(e) = fs::rename(&staged, &current) {
         // Geri al: eski exe yerine dönsün ki uygulama bozulmasın.
         let _ = fs::rename(&old, &current);
+        let _ = fs::remove_file(&staged);
         return Err(format!("Yeni sürüm yerleştirilemedi: {e}"));
     }
 
@@ -269,8 +337,16 @@ pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
 }
 
 fn old_path(exe: &Path) -> PathBuf {
+    with_suffix(exe, ".old")
+}
+
+fn staged_path(exe: &Path) -> PathBuf {
+    with_suffix(exe, ".new")
+}
+
+fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
-    name.push(".old");
+    name.push(suffix);
     exe.with_file_name(name)
 }
 
@@ -364,6 +440,35 @@ mod tests {
         let json = r#"{"tag_name":"v2.0.0","assets":[
             {"name":"a.exe","browser_download_url":"https://e/a.exe","size":5}]}"#;
         assert_eq!(parse_release(json).unwrap().asset_sha256, None);
+    }
+
+    #[test]
+    fn staged_and_old_paths_sit_next_to_exe() {
+        let exe = Path::new(r"C:/dir/AutoWriter.exe");
+        assert_eq!(staged_path(exe), Path::new(r"C:/dir/AutoWriter.exe.new"));
+        assert_eq!(old_path(exe), Path::new(r"C:/dir/AutoWriter.exe.old"));
+    }
+
+    #[test]
+    fn parses_proxy_server_forms() {
+        assert_eq!(
+            parse_proxy_server("proxy:8080").as_deref(),
+            Some("http://proxy:8080")
+        );
+        assert_eq!(
+            parse_proxy_server("http=a:1;https=b:2").as_deref(),
+            Some("http://b:2")
+        );
+        assert_eq!(
+            parse_proxy_server("http=a:1;ftp=c:3").as_deref(),
+            Some("http://a:1")
+        );
+        assert_eq!(parse_proxy_server("socks=a:1").as_deref(), None);
+        assert_eq!(parse_proxy_server("  "), None);
+        assert_eq!(
+            parse_proxy_server("http://p:3128").as_deref(),
+            Some("http://p:3128")
+        );
     }
 
     #[test]
