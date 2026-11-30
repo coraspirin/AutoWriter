@@ -237,12 +237,8 @@ fn send_input(events: &[INPUT]) -> Result<(), InputError> {
     }
     let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
     if code != 0 {
-        Err(InputError(format!(
-            "Windows klavye girdisi gönderilemedi. Hata kodu: {code}"
-        )))
+        Err(InputError(crate::i18n::send_failed_with_code(code)))
     } else {
-        Err(InputError(
-            "Windows klavye girdisi gönderilemedi.".to_string(),
-        ))
+        Err(InputError(crate::i18n::t(crate::i18n::K::SendFailed).to_string()))
     }
 }

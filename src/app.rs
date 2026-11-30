@@ -415,7 +415,7 @@ impl AutoWriterApp {
     fn on_downloaded(&mut self, result: Result<PathBuf, String>) {
         match result {
             Ok(path) => {
-                self.update.view = UpdateView::Working(format!("{}…", i18n::t(i18n::K::Installing)));
+                self.update.view = UpdateView::Working(i18n::installing_text());
                 self.update.pending_install = Some(path);
             }
             Err(e) => self.on_update_failed(&e),
@@ -545,7 +545,7 @@ impl eframe::App for AutoWriterApp {
         } else if self.update.install_armed {
             self.update.install_armed = false;
             if let Some(path) = self.update.pending_install.take() {
-                self.update.view = UpdateView::Working(format!("{}…", i18n::t(i18n::K::Installing)));
+                self.update.view = UpdateView::Working(i18n::installing_text());
                 self.install(path);
             }
         }

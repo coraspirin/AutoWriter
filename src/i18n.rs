@@ -173,6 +173,7 @@ texts! {
     ErrReplace => ("Uygulama dosyası değiştirilemedi", "Could not replace the application file"),
     ErrWritePerm => ("Klasöre yazma izni olmayabilir.", "You may not have write permission to the folder."),
     ErrPlace => ("Yeni sürüm yerleştirilemedi", "Could not put the new version in place"),
+    SendFailed => ("Windows klavye girdisi gönderilemedi.", "Could not send Windows keyboard input."),
     ErrLaunch => ("Yeni sürüm başlatılamadı", "Could not start the new version"),
 }
 
@@ -188,6 +189,19 @@ pub fn remaining(secs: u64) -> String {
     } else {
         format!("~{m} {mu} {s} {su}")
     }
+}
+
+/// Girdi gönderilemedi, hata kodlu.
+pub fn send_failed_with_code(code: i32) -> String {
+    match lang() {
+        Lang::Tr => format!("Windows klavye girdisi gönderilemedi. Hata kodu: {code}"),
+        Lang::En => format!("Could not send Windows keyboard input. Error code: {code}"),
+    }
+}
+
+/// Kurulum durumu: "Kuruluyor…".
+pub fn installing_text() -> String {
+    format!("{}…", t(K::Installing))
 }
 
 /// İndirme yüzdesi: "%45" / "45%".

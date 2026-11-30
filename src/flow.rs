@@ -153,12 +153,18 @@ mod tests {
     #[test]
     fn english_status_texts() {
         let _g = lock();
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                i18n::set_lang(Lang::Tr);
+            }
+        }
+        let _r = Reset;
         i18n::set_lang(Lang::En);
         let mut f = Flow::new();
         assert_eq!(f.status, "Ready");
         assert!(f.run("").is_empty());
         assert_eq!(f.status, "Enter the text to type first.");
-        i18n::set_lang(Lang::Tr);
     }
 
     fn typing_flow() -> Flow {
