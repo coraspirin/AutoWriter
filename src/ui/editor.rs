@@ -8,6 +8,7 @@ use eframe::egui::{
 
 use super::{icons, theme};
 use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, TARGET_LAYOUTS, TYPE_CPS_MIN};
+use crate::i18n::{t, K};
 use crate::settings::Settings;
 
 const TEXT_ID: &str = "editor_text";
@@ -363,20 +364,27 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
         });
 }
 
+/// Sabit düzen anahtarının görünen adı.
+fn layout_label(key: &str) -> &'static str {
+    match key {
+        "auto" => t(K::LayoutAuto),
+        "tr_q" => "TR-Q",
+        "us" => "US-US",
+        _ => "",
+    }
+}
+
 /// Seçim değiştiyse true.
 fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
-    let label = TARGET_LAYOUTS
-        .iter()
-        .find(|(k, _, _)| k == selected)
-        .map_or("", |(_, label, _)| label);
+    let label = layout_label(selected);
     let mut changed = false;
     ComboBox::from_id_salt("target_layout")
         .selected_text(label)
         .width(92.0)
         .show_ui(ui, |ui| {
-            for (key, label, _) in TARGET_LAYOUTS {
+            for (key, _) in TARGET_LAYOUTS {
                 if ui
-                    .selectable_label(selected.as_str() == *key, *label)
+                    .selectable_label(selected.as_str() == *key, layout_label(key))
                     .clicked()
                     && selected.as_str() != *key
                 {

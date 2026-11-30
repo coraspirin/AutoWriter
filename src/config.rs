@@ -47,11 +47,11 @@ pub const SAFE_PROFILE: TypingProfile = TypingProfile {
     word_break_extra: Duration::from_millis(80),
 };
 
-/// (anahtar, etiket, KLID). `None` = bu bilgisayarin duzeni.
-pub const TARGET_LAYOUTS: &[(&str, &str, Option<&str>)] = &[
-    ("auto", "Otomatik", None),
-    ("tr_q", "TR-Q", Some("0000041F")),
-    ("us", "US-US", Some("00000409")),
+/// (anahtar, KLID). Etiketler: "auto" i18n'den (`LayoutAuto`), digerleri sabit. `None` = bu bilgisayarin duzeni.
+pub const TARGET_LAYOUTS: &[(&str, Option<&str>)] = &[
+    ("auto", None),
+    ("tr_q", Some("0000041F")),
+    ("us", Some("00000409")),
 ];
 pub const TARGET_LAYOUT_DEFAULT: &str = "auto";
 

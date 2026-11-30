@@ -181,10 +181,11 @@ impl AutoWriterApp {
         self.focus.lock_target();
         self.set_progress(0, text.chars().count());
 
+        // Özel düzenler (&'static str gerektiren run_typing'e) sonraki görevde bağlanır.
         let layout_klid = TARGET_LAYOUTS
             .iter()
-            .find(|(k, _, _)| *k == self.settings.target_layout)
-            .and_then(|(_, _, klid)| *klid);
+            .find(|(k, _)| *k == self.settings.target_layout)
+            .and_then(|(_, klid)| *klid);
         let opts = TypingOptions {
             cps: self.settings.cps,
             clear_auto_indent: self.settings.clear_auto_indent,
