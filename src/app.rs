@@ -90,7 +90,8 @@ pub struct AutoWriterApp {
 impl AutoWriterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
-        theme::apply(&ctx);
+        let settings = settings::load_from(SETTINGS_PATH);
+        theme::apply(&ctx, settings.theme_mode, settings.palette);
 
         let focus = FocusTracker::new();
         let overlay = Overlay::new();
@@ -135,7 +136,7 @@ impl AutoWriterApp {
             ctx,
             flow,
             error_status,
-            settings: settings::load_from(SETTINGS_PATH),
+            settings,
             text: String::new(),
             focus,
             overlay,

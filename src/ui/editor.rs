@@ -65,9 +65,10 @@ pub struct EditorView<'a> {
 }
 
 pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
+    let c = theme::colors(ui.ctx());
     let mut actions = Vec::new();
     Frame::NONE
-        .fill(theme::BG)
+        .fill(c.bg)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_size(ui.available_size());
@@ -78,7 +79,7 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
                 ui.add_space(12.0); // şerit ile alt çubuk arası 20 px (8 + 12)
                 settings_strip(ui, view.settings, &mut actions);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    text_area(ui, view.text);
+                    text_area(ui, view.text, view.settings.editor_font.points());
                 });
             });
         });
@@ -86,17 +87,18 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
 }
 
 fn header(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
+    let c = theme::colors(ui.ctx());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(
             RichText::new("coraspirin")
                 .font(theme::semibold(17.0))
-                .color(theme::PRIMARY),
+                .color(c.primary),
         );
         ui.label(
             RichText::new(format!("Auto Writer  v{APP_VERSION}"))
                 .size(12.5)
-                .color(theme::MUTED),
+                .color(c.muted),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -118,6 +120,7 @@ fn icon_button(
     enabled: bool,
     icon: fn(&egui::Painter, egui::Rect, Color32),
 ) -> egui::Response {
+    let c = theme::colors(ui.ctx());
     let sense = if enabled {
         Sense::click()
     } else {
@@ -126,19 +129,19 @@ fn icon_button(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), sense);
     let hovered = enabled && response.hovered();
     let fill = if hovered {
-        theme::HOVER_FILL
+        c.primary_tint
     } else {
-        theme::CARD
+        c.card
     };
     let color = if enabled {
-        theme::PRIMARY
+        c.primary
     } else {
-        theme::MUTED
+        c.muted
     };
     let border = if hovered {
-        theme::PRIMARY
+        c.primary
     } else {
-        theme::BORDER
+        c.border
     };
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(RADIUS), fill);
@@ -153,13 +156,14 @@ fn icon_button(
 }
 
 fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
+    let c = theme::colors(ui.ctx());
     match update {
         UpdateView::Hidden => {}
         UpdateView::Checking => {
             ui.label(
                 RichText::new("Denetleniyor…")
                     .size(12.5)
-                    .color(theme::MUTED),
+                    .color(c.muted),
             );
         }
         UpdateView::UpToDate => {
@@ -168,18 +172,18 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
                 .label(
                     RichText::new("Güncel")
                         .font(theme::semibold(12.5))
-                        .color(theme::PRIMARY),
+                        .color(c.primary),
                 )
                 .on_hover_text(format!("Bu sürüm (v{APP_VERSION}) en günceli."));
             let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-            icons::check(ui.painter(), rect, theme::PRIMARY);
+            icons::check(ui.painter(), rect, c.primary);
             let _ = label;
         }
         UpdateView::Failed => {
             ui.label(
                 RichText::new("Denetlenemedi")
                     .size(12.5)
-                    .color(theme::WARNING),
+                    .color(c.warning),
             );
         }
         UpdateView::Available(version) => {
@@ -188,7 +192,7 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
                 ui,
                 &text,
                 true,
-                [theme::UPDATE_FILL, theme::UPDATE_BORDER, theme::UPDATE_TEXT],
+                [c.update_fill, c.update_border, c.update_text],
             )
             .on_hover_text(format!(
                 "Yeni sürüm hazır: v{version} (şu an v{APP_VERSION}). \
@@ -205,9 +209,9 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
                 text,
                 false,
                 [
-                    theme::UPDATE_BUSY_FILL,
-                    theme::UPDATE_BUSY_BORDER,
-                    theme::UPDATE_BUSY_TEXT,
+                    c.update_busy_fill,
+                    c.update_busy_border,
+                    c.update_busy_text,
                 ],
             );
         }
@@ -257,16 +261,17 @@ fn update_button(ui: &mut Ui, text: &str, clickable: bool, colors: [Color32; 3])
     response
 }
 
-fn text_area(ui: &mut Ui, text: &mut String) {
+fn text_area(ui: &mut Ui, text: &mut String, font_pt: f32) {
+    let c = theme::colors(ui.ctx());
     let id = Id::unique(TEXT_ID);
     let focused = ui.memory(|m| m.has_focus(id));
     let stroke = if focused {
-        Stroke::new(1.5, theme::PRIMARY)
+        Stroke::new(1.5, c.primary)
     } else {
-        Stroke::new(1.0, theme::BORDER)
+        Stroke::new(1.0, c.border)
     };
     Frame::NONE
-        .fill(theme::CARD)
+        .fill(c.card)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(RADIUS))
         .inner_margin(Margin::same(10))
@@ -279,6 +284,7 @@ fn text_area(ui: &mut Ui, text: &mut String) {
                         TextEdit::multiline(text)
                             .id(id)
                             .frame(Frame::NONE)
+                            .font(egui::FontId::proportional(font_pt))
                             .hint_text(PLACEHOLDER)
                             .desired_width(f32::INFINITY)
                             .min_size(size),
@@ -288,14 +294,16 @@ fn text_area(ui: &mut Ui, text: &mut String) {
 }
 
 fn separator(ui: &mut Ui) {
+    let c = theme::colors(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::DIVIDER);
+    ui.painter().rect_filled(rect, 0.0, c.divider);
 }
 
 fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
+    let c = theme::colors(ui.ctx());
     Frame::NONE
-        .fill(theme::CARD)
-        .stroke(Stroke::new(1.0, theme::CARD_BORDER))
+        .fill(c.card)
+        .stroke(Stroke::new(1.0, c.card_border))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
@@ -305,7 +313,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 ui.label(
                     RichText::new("Hız")
                         .font(theme::semibold(13.0))
-                        .color(theme::DARK_TEXT),
+                        .color(c.dark_text),
                 );
                 // Sabit öğelere pay bırakıp kalanı kaydırıcıya ver (en az 90 px).
                 ui.spacing_mut().slider_width = (ui.available_width() - 410.0).clamp(90.0, 220.0);
@@ -316,7 +324,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 // Dolgu `selection.bg_fill` rengini kullanır; kaydırıcıda ana renk olsun.
                 let response = ui
                     .scope(|ui| {
-                        ui.visuals_mut().selection.bg_fill = theme::PRIMARY;
+                        ui.visuals_mut().selection.bg_fill = c.primary;
                         ui.add(slider)
                     })
                     .inner;
@@ -337,7 +345,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 ui.label(
                     RichText::new(format!("{}/sn", settings.cps))
                         .font(theme::semibold(13.0))
-                        .color(theme::PRIMARY),
+                        .color(c.primary),
                 );
 
                 separator(ui);
@@ -355,7 +363,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 ui.label(
                     RichText::new("Hedef klavye")
                         .size(13.0)
-                        .color(theme::DARK_TEXT),
+                        .color(c.dark_text),
                 );
                 if layout_combo(ui, &mut settings.target_layout) {
                     actions.push(Action::SettingsChanged);
@@ -399,6 +407,7 @@ fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
 }
 
 fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: &mut Vec<Action>) {
+    let c = theme::colors(ui.ctx());
     let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -408,8 +417,8 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
                     .font(theme::semibold(14.0))
                     .color(Color32::WHITE),
             )
-            .fill(theme::PRIMARY)
-            .stroke(Stroke::new(1.0, theme::PRIMARY))
+            .fill(c.primary)
+            .stroke(Stroke::new(1.0, c.primary))
             .corner_radius(CornerRadius::same(RADIUS))
             .min_size(egui::vec2(104.0, BUTTON_HEIGHT));
             if ui.add_enabled(!busy, run).clicked() {
@@ -427,13 +436,13 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
                     ui.painter(),
                     rect,
                     match tone {
-                        StatusTone::Idle => theme::MUTED,
-                        StatusTone::Busy => theme::PRIMARY,
-                        StatusTone::Error => theme::ERROR,
+                        StatusTone::Idle => c.muted,
+                        StatusTone::Busy => c.primary,
+                        StatusTone::Error => c.error,
                     },
                 );
                 ui.add(
-                    egui::Label::new(RichText::new(status).size(13.0).color(theme::DARK_TEXT))
+                    egui::Label::new(RichText::new(status).size(13.0).color(c.dark_text))
                         .truncate(),
                 );
             });

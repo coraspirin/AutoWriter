@@ -42,7 +42,6 @@ key_enum!(SpeedLimit { Slow => "slow", Safe => "safe", Fast => "fast", Turbo => 
 
 impl FontSize {
     /// Editor metin alani yazi boyutu (pt).
-    #[allow(dead_code)] // tema/editor gorevi kullanir
     pub fn points(self) -> f32 {
         match self {
             FontSize::Small => 12.5,
