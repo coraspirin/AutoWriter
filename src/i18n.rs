@@ -67,6 +67,8 @@ macro_rules! texts {
 
 texts! {
     LayoutAuto => ("Otomatik", "Automatic"),
+    CountdownTitle => ("Yazma başlayacak", "Typing starts in"),
+    Typing => ("Yazılıyor", "Typing"),
     EstRemaining => ("Tahmini kalan", "Est. remaining"),
     F10Stops => ("F10 durdurur", "F10 stops"),
     LayoutLoadFailed => ("Seçili klavye düzeni yüklenemedi", "The selected keyboard layout could not be loaded"),

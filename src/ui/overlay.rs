@@ -1,7 +1,10 @@
 //! Geri sayım / ilerleme kartı: odak almayan, fareyi geçiren, en üstte duran
 //! ham Win32 penceresi. UI iş parçacığında yaşar; çizim `WM_PAINT` içinde GDI ile.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, Once};
+
+use crate::i18n::{remaining, t, K};
 use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
@@ -24,8 +27,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CLASS_NAME: PCWSTR = w!("AutoWriterCountdownOverlay");
-const TITLE: &str = "Yazma başlayacak";
-const PROGRESS_TITLE: &str = "Yazılıyor";
 
 /// Mantıksal boyutlar (96 DPI); ekran DPI'sına göre ölçeklenir.
 const CARD_WIDTH: i32 = 220;
@@ -54,8 +55,16 @@ const TITLE_COLOR: COLORREF = rgb(0xe2, 0xe8, 0xf0);
 const NUMBER_COLOR: COLORREF = rgb(255, 255, 255);
 const HINT_COLOR: COLORREF = rgb(0x94, 0xa3, 0xb8);
 const BAR_TRACK: COLORREF = rgb(51, 65, 85);
-/// Ana tema rengi (#D04C36).
-const BAR_FILL: COLORREF = rgb(0xd0, 0x4c, 0x36);
+/// Çubuk dolgusu varsayılanı: Mercan (#D04C36); 0x00BBGGRR (COLORREF) olarak.
+static BAR_FILL_RGB: AtomicU32 = AtomicU32::new(0xd0 | 0x4c << 8 | 0x36 << 16);
+
+fn accent() -> COLORREF {
+    COLORREF(BAR_FILL_RGB.load(Ordering::Relaxed))
+}
+
+fn set_accent_color(c: [u8; 3]) {
+    BAR_FILL_RGB.store(rgb(c[0], c[1], c[2]).0, Ordering::Relaxed);
+}
 /// rgba(.., 230) karşılığı pencere saydamlığı.
 const CARD_ALPHA: u8 = 230;
 
@@ -153,6 +162,12 @@ impl Overlay {
         }
         set_content(c);
         self.present(PROGRESS_WIDTH, PROGRESS_HEIGHT, !placed);
+    }
+
+    /// Çubuk dolgu rengini değiştirir (bir sonraki çizimde geçerli olur).
+    #[allow(dead_code)] // Görev 7'de ayarlardan çağrılacak
+    pub fn set_accent(&self, rgb: [u8; 3]) {
+        set_accent_color(rgb);
     }
 
     fn visible(&self) -> bool {
@@ -329,7 +344,7 @@ unsafe fn paint_countdown(hdc: HDC, client: &RECT, n: u32) {
     let mut title_rect = row(client, top, scale(TITLE_HEIGHT));
     draw_text(
         hdc,
-        TITLE,
+        t(K::CountdownTitle),
         TITLE_PT,
         FW_SEMIBOLD.0,
         TITLE_COLOR,
@@ -356,7 +371,7 @@ unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, rem
     let mut title = row(client, scale(18), scale(22));
     draw_text(
         hdc,
-        &format!("{PROGRESS_TITLE} · %{percent}"),
+        &format!("{} · %{percent}", t(K::Typing)),
         TITLE_PT,
         FW_SEMIBOLD.0,
         TITLE_COLOR,
@@ -377,14 +392,13 @@ unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, rem
     rounded_bar(hdc, left, right, top, height, BAR_TRACK);
     if done > 0 && total > 0 {
         let width = ((right - left) as f64 * done.min(total) as f64 / total as f64) as i32;
-        rounded_bar(hdc, left, left + width.max(height), top, height, BAR_FILL);
+        rounded_bar(hdc, left, left + width.max(height), top, height, accent());
     }
 
     let mut hint = row(client, scale(98), scale(20));
-    let remaining = remaining.as_secs() as usize;
     draw_text(
         hdc,
-        &format!("{} · F10 durdurur", format_remaining(remaining)),
+        &hint_text(remaining.as_secs_f64().ceil() as u64),
         HINT_PT,
         FW_SEMIBOLD.0,
         HINT_COLOR,
@@ -417,13 +431,9 @@ fn group_thousands(n: usize) -> String {
     out
 }
 
-/// Kalan süre: "~45 sn kaldı", "~9 dk 16 sn kaldı".
-fn format_remaining(secs: usize) -> String {
-    if secs < 60 {
-        format!("~{secs} sn kaldı")
-    } else {
-        format!("~{} dk {} sn kaldı", secs / 60, secs % 60)
-    }
+/// "Tahmini kalan: ~45 sn · F10 durdurur" (geçerli dilde).
+fn hint_text(secs: u64) -> String {
+    format!("{}: {} · {}", t(K::EstRemaining), remaining(secs), t(K::F10Stops))
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -455,9 +465,21 @@ mod tests {
 
     #[test]
     fn formats_remaining_time() {
-        assert_eq!(format_remaining(0), "~0 sn kaldı");
-        assert_eq!(format_remaining(59), "~59 sn kaldı");
-        assert_eq!(format_remaining(60), "~1 dk 0 sn kaldı");
-        assert_eq!(format_remaining(556), "~9 dk 16 sn kaldı");
+        use crate::i18n::{set_lang, Lang};
+        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_lang(Lang::Tr);
+        assert_eq!(hint_text(45), "Tahmini kalan: ~45 sn · F10 durdurur");
+        assert_eq!(hint_text(556), "Tahmini kalan: ~9 dk 16 sn · F10 durdurur");
+        set_lang(Lang::En);
+        assert_eq!(hint_text(45), "Est. remaining: ~45 s · F10 stops");
+        set_lang(Lang::Tr);
+    }
+
+    #[test]
+    fn accent_defaults_and_updates() {
+        assert_eq!(accent(), rgb(0xd0, 0x4c, 0x36));
+        set_accent_color([1, 2, 3]);
+        assert_eq!(accent(), rgb(1, 2, 3));
+        set_accent_color([0xd0, 0x4c, 0x36]);
     }
 }
