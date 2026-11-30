@@ -3,4 +3,5 @@
 pub mod editor;
 pub mod icons;
 pub mod overlay;
+pub mod settings_panel;
 pub mod theme;

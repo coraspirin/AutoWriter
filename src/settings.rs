@@ -20,7 +20,6 @@ macro_rules! key_enum {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum $name { $($v),* }
         impl $name {
-            #[allow(dead_code)] // ayar paneli (sonraki gorev) kullanir
             pub const ALL: &'static [$name] = &[$($name::$v),*];
             pub fn key(self) -> &'static str {
                 match self { $($name::$v => $k),* }
@@ -111,14 +110,12 @@ impl Settings {
             .map(|l| l.klid.clone())
     }
 
-    #[allow(dead_code)] // ayar paneli (sonraki gorev) kullanir
     pub fn set_speed_limit(&mut self, l: SpeedLimit) {
         self.speed_limit = l;
         self.cps = self.cps.min(l.max_cps());
     }
 
     /// Ozel duzeni siler; secili ise "auto"ya doner.
-    #[allow(dead_code)] // ayar paneli (sonraki gorev) kullanir
     pub fn remove_layout(&mut self, klid: &str) {
         self.custom_layouts.retain(|l| l.klid != klid);
         if self.target_layout == klid {

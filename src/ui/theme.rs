@@ -14,6 +14,8 @@ pub struct Colors {
     pub primary: Color32,
     pub primary_hover: Color32,
     pub primary_tint: Color32,
+    /// Ana renk zemin üzerindeki yazı (beyaz ya da koyu; hangisi daha okunaklıysa).
+    pub on_primary: Color32,
     /// Metin seçimi zemini.
     pub selection: Color32,
     pub bg: Color32,
@@ -46,6 +48,35 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
+/// WCAG göreli parlaklığı (0..1).
+fn luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+/// İki renk arası WCAG karşıtlık oranı (1..21).
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Ana renk üzerinde beyaz ile koyu yazıdan daha okunaklı olanı.
+fn on_primary(primary: Color32) -> Color32 {
+    let dark = rgb(0x1c1a19);
+    if contrast(primary, Color32::WHITE) >= contrast(primary, dark) {
+        Color32::WHITE
+    } else {
+        dark
+    }
+}
+
 /// Paletin ana rengi (açık, koyu).
 fn primary_pair(p: PaletteId) -> (Color32, Color32) {
     match p {
@@ -67,6 +98,7 @@ pub fn colors_for(p: PaletteId, dark: bool) -> Colors {
             primary,
             primary_hover: mix(primary, Color32::WHITE, 0.18),
             primary_tint: mix(card, primary, 0.22),
+            on_primary: on_primary(primary),
             selection: mix(bg, primary, 0.45),
             bg,
             card,
@@ -102,6 +134,7 @@ pub fn colors_for(p: PaletteId, dark: bool) -> Colors {
             primary,
             primary_hover,
             primary_tint,
+            on_primary: on_primary(primary),
             selection,
             bg: rgb(0xf6f4f3),
             card: Color32::WHITE,
@@ -134,7 +167,6 @@ fn pressed_fill(p: PaletteId, c: &Colors, dark: bool) -> Color32 {
 }
 
 /// Paletin açık moddaki ana rengi (RGB); overlay vurgusu için.
-#[allow(dead_code)] // Gorev 7 (overlay) kullanir
 pub fn accent_rgb(p: PaletteId) -> [u8; 3] {
     let c = primary_pair(p).0;
     [c.r(), c.g(), c.b()]
@@ -298,6 +330,7 @@ mod tests {
         assert_eq!(c.primary, rgb(0xd04c36));
         assert_eq!(c.primary_hover, rgb(0xb63f2c));
         assert_eq!(c.primary_tint, rgb(0xfbeae6));
+        assert_eq!(c.on_primary, Color32::WHITE);
         assert_eq!(c.selection, rgb(0xf6ccc3));
         assert_eq!(c.bg, rgb(0xf6f4f3));
         assert_eq!(c.card, Color32::WHITE);
@@ -323,6 +356,21 @@ mod tests {
         for &p in PaletteId::ALL {
             let c = colors_for(p, true);
             assert!((luma(c.text) - luma(c.card)).abs() > 120.0, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn on_primary_is_readable() {
+        for dark in [false, true] {
+            for &p in PaletteId::ALL {
+                let c = colors_for(p, dark);
+                let ratio = contrast(c.on_primary, c.primary);
+                assert!(ratio >= 4.0, "{p:?} dark={dark}");
+            }
+        }
+        // Koyu modda açık ana renkler koyu yazı alır.
+        for p in [PaletteId::Graphite, PaletteId::Ocean] {
+            assert_ne!(colors_for(p, true).on_primary, Color32::WHITE, "{p:?}");
         }
     }
 

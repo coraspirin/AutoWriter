@@ -45,8 +45,6 @@ fn klid_registered(klid: &str) -> bool {
 }
 
 /// Windows'un bildiği klavye düzenleri (KLID + görünen ad), ada göre sıralı.
-// Ayarlar paneli (Görev 7) bağlanana dek kullanılmıyor.
-#[allow(dead_code)]
 pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
     use winreg::RegKey;
@@ -90,7 +88,6 @@ pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
 }
 
 /// `@%SystemRoot%\system32\input.dll,-5000` gibi dolaylı dizeyi çözer.
-#[allow(dead_code)]
 fn load_indirect_string(src: &str) -> Option<String> {
     use windows::Win32::UI::Shell::SHLoadIndirectString;
     let wide: Vec<u16> = src.encode_utf16().chain(std::iter::once(0)).collect();

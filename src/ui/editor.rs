@@ -7,9 +7,9 @@ use eframe::egui::{
 };
 
 use super::{icons, theme};
-use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, TARGET_LAYOUTS, TYPE_CPS_MIN};
+use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUTS, TYPE_CPS_MIN};
 use crate::i18n::{t, K};
-use crate::settings::Settings;
+use crate::settings::{CustomLayout, Settings};
 
 const TEXT_ID: &str = "editor_text";
 const BUTTON_HEIGHT: f32 = 34.0;
@@ -45,6 +45,7 @@ pub enum Action {
     SettingsChanged,
     CheckUpdates,
     Update,
+    OpenSettings,
 }
 
 /// Durum noktasının rengini belirler.
@@ -73,7 +74,7 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
         .show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing.y = 8.0;
-            header(ui, view.update, &mut actions);
+            header(ui, view.update, view.busy, &mut actions);
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                 footer(ui, view.status, (view.busy, view.tone), &mut actions);
                 ui.add_space(12.0); // şerit ile alt çubuk arası 20 px (8 + 12)
@@ -86,7 +87,7 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
     actions
 }
 
-fn header(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
+fn header(ui: &mut Ui, update: &UpdateView, busy: bool, actions: &mut Vec<Action>) {
     let c = theme::colors(ui.ctx());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -102,6 +103,13 @@ fn header(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            // Sağdan sola: önce eklenen en sağda (dişli, yenile, güncelleme alanı).
+            if icon_button(ui, !busy, icons::gear)
+                .on_hover_text(t(K::Settings))
+                .clicked()
+            {
+                actions.push(Action::OpenSettings);
+            }
             let enabled = *update != UpdateView::Checking;
             if icon_button(ui, enabled, icons::refresh)
                 .on_hover_text("Güncellemeleri denetle")
@@ -317,7 +325,8 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 );
                 // Sabit öğelere pay bırakıp kalanı kaydırıcıya ver (en az 90 px).
                 ui.spacing_mut().slider_width = (ui.available_width() - 410.0).clamp(90.0, 220.0);
-                let slider = Slider::new(&mut settings.cps, TYPE_CPS_MIN..=SAFE_PROFILE.cps_max)
+                let max_cps = settings.speed_limit.max_cps();
+                let slider = Slider::new(&mut settings.cps, TYPE_CPS_MIN..=max_cps)
                     .show_value(false)
                     .trailing_fill(true)
                     .step_by(1.0);
@@ -365,7 +374,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                         .size(13.0)
                         .color(c.dark_text),
                 );
-                if layout_combo(ui, &mut settings.target_layout) {
+                if layout_combo(ui, &mut settings.target_layout, &settings.custom_layouts) {
                     actions.push(Action::SettingsChanged);
                 }
             });
@@ -373,7 +382,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
 }
 
 /// Sabit düzen anahtarının görünen adı.
-fn layout_label(key: &str) -> &'static str {
+pub(crate) fn layout_label(key: &str) -> &'static str {
     match key {
         "auto" => t(K::LayoutAuto),
         "tr_q" => "TR-Q",
@@ -382,18 +391,33 @@ fn layout_label(key: &str) -> &'static str {
     }
 }
 
+/// Sabitler, ardından eklenen düzenler (anahtar, görünen ad).
+fn layout_entries(custom: &[CustomLayout]) -> Vec<(&str, &str)> {
+    TARGET_LAYOUTS
+        .iter()
+        .map(|(key, _)| (*key, layout_label(key)))
+        .chain(custom.iter().map(|l| (l.klid.as_str(), l.name.as_str())))
+        .collect()
+}
+
 /// Seçim değiştiyse true.
-fn layout_combo(ui: &mut Ui, selected: &mut String) -> bool {
-    let label = layout_label(selected);
+fn layout_combo(ui: &mut Ui, selected: &mut String, custom: &[CustomLayout]) -> bool {
+    let entries = layout_entries(custom);
+    let label = entries
+        .iter()
+        .find(|(key, _)| *key == selected.as_str())
+        .map_or("", |(_, name)| *name)
+        .to_string();
     let mut changed = false;
     ComboBox::from_id_salt("target_layout")
         .selected_text(label)
         .width(92.0)
+        .truncate()
         .show_ui(ui, |ui| {
-            for (key, _) in TARGET_LAYOUTS {
-                if ui
-                    .selectable_label(selected.as_str() == *key, layout_label(key))
-                    .clicked()
+            // Uzun Windows düzen adları kırpılmasın; açılır liste genişlesin.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            for (key, name) in &entries {
+                if ui.selectable_label(selected.as_str() == *key, *name).clicked()
                     && selected.as_str() != *key
                 {
                     *selected = (*key).to_string();
@@ -415,7 +439,7 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
             let run = Button::new(
                 RichText::new("Çalıştır")
                     .font(theme::semibold(14.0))
-                    .color(Color32::WHITE),
+                    .color(c.on_primary),
             )
             .fill(c.primary)
             .stroke(Stroke::new(1.0, c.primary))

@@ -66,6 +66,48 @@ pub fn download(painter: &Painter, rect: Rect, color: Color32) {
     ));
 }
 
+/// Ayarlar: 8 dişli çark ve ortasında delik.
+pub fn gear(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let w = rect.width().min(rect.height());
+    let (outer, inner) = (w * 0.47, w * 0.34);
+    let st = stroke(rect, color);
+    let teeth = 8;
+    let step = std::f32::consts::TAU / teeth as f32;
+    let (half_top, flank) = (step * 0.20, step * 0.12);
+    let at = |a: f32, r: f32| c + vec2(a.cos(), a.sin()) * r;
+    let mut pts = Vec::with_capacity(teeth * 4);
+    for i in 0..teeth {
+        let a = i as f32 * step;
+        pts.push(at(a - half_top - flank, inner));
+        pts.push(at(a - half_top, outer));
+        pts.push(at(a + half_top, outer));
+        pts.push(at(a + half_top + flank, inner));
+    }
+    painter.add(Shape::closed_line(pts, st));
+    painter.circle_stroke(c, w * 0.14, st);
+}
+
+/// Kapat / kaldır: çarpı.
+pub fn close(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    let st = stroke(rect, color);
+    painter.line_segment([p(0.2, 0.2), p(0.8, 0.8)], st);
+    painter.line_segment([p(0.8, 0.2), p(0.2, 0.8)], st);
+}
+
+/// Uyarı: ünlemli üçgen.
+pub fn warning(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    let st = stroke(rect, color);
+    painter.add(Shape::closed_line(
+        vec![p(0.5, 0.08), p(0.95, 0.90), p(0.05, 0.90)],
+        st,
+    ));
+    painter.line_segment([p(0.5, 0.38), p(0.5, 0.62)], st);
+    painter.circle_filled(p(0.5, 0.76), st.width * 0.7, color);
+}
+
 /// Verilen merkezde `size` kenarlı kare.
 pub fn square(center: Pos2, size: f32) -> Rect {
     Rect::from_center_size(center, vec2(size, size))

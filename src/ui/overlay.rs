@@ -165,7 +165,6 @@ impl Overlay {
     }
 
     /// Çubuk dolgu rengini değiştirir (bir sonraki çizimde geçerli olur).
-    #[allow(dead_code)] // Görev 7'de ayarlardan çağrılacak
     pub fn set_accent(&self, rgb: [u8; 3]) {
         set_accent_color(rgb);
     }

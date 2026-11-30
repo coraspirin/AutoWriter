@@ -24,10 +24,12 @@ use crate::config::{
 use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
 use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
+use crate::i18n;
 use crate::settings::{self, Settings, SETTINGS_PATH};
 use crate::typing::{run_typing, TypingEvent, TypingOptions};
 use crate::ui::editor::{self, Action, EditorView, StatusTone, UpdateView};
 use crate::ui::overlay::Overlay;
+use crate::ui::settings_panel::{self, PanelState};
 use crate::ui::theme;
 use crate::updater::{self, ReleaseInfo};
 use crate::win::window;
@@ -85,16 +87,18 @@ pub struct AutoWriterApp {
     update_check_at: Option<Instant>,
     update: UpdateState,
     allow_close: bool,
+    /// Ayarlar paneli açık mı; yazma/geri sayım başlayınca kapanır.
+    settings_open: bool,
+    panel: PanelState,
 }
 
 impl AutoWriterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
         let settings = settings::load_from(SETTINGS_PATH);
-        theme::apply(&ctx, settings.theme_mode, settings.palette);
-
         let focus = FocusTracker::new();
         let overlay = Overlay::new();
+        apply_appearance(&ctx, &settings, &overlay);
         // Ana pencere tutamacı eframe'in raw-window-handle'ından alınır.
         let own_hwnd = match cc.window_handle().map(|h| h.as_raw()) {
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
@@ -150,6 +154,8 @@ impl AutoWriterApp {
             update_check_at: Some(Instant::now() + UPDATE_CHECK_DELAY),
             update: UpdateState::default(),
             allow_close: false,
+            settings_open: false,
+            panel: PanelState::default(),
         }
     }
 
@@ -464,10 +470,23 @@ impl AutoWriterApp {
                 let effects = self.flow.stop();
                 self.apply(effects);
             }
-            Action::SettingsChanged => settings::save_to(SETTINGS_PATH, &self.settings),
+            Action::SettingsChanged => {
+                settings::save_to(SETTINGS_PATH, &self.settings);
+                apply_appearance(&self.ctx, &self.settings, &self.overlay);
+            }
+            Action::OpenSettings => {
+                if !self.flow.is_busy() {
+                    self.settings_open = true;
+                }
+            }
             Action::CheckUpdates => self.check_updates(),
             Action::Update => self.request_update(),
         }
+    }
+
+    fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.panel = PanelState::default();
     }
 
     /// Ana pencereye bağlı yerel ileti kutusu; basılan düğmenin kimliğini döner.
@@ -476,6 +495,14 @@ impl AutoWriterApp {
         // SAFETY: HSTRING'ler çağrı boyunca canlı ve NUL sonlandırılmış.
         unsafe { MessageBoxW(owner, &HSTRING::from(text), &HSTRING::from(title), style).0 }
     }
+}
+
+/// Tema, dil ve ilerleme kartı vurgusunu ayarlara göre uygular.
+fn apply_appearance(ctx: &egui::Context, settings: &Settings, overlay: &Overlay) {
+    theme::apply(ctx, settings.theme_mode, settings.palette);
+    i18n::set_lang(settings.language);
+    overlay.set_accent(theme::accent_rgb(settings.palette));
+    ctx.request_repaint();
 }
 
 fn open_url(url: &str) {
@@ -544,6 +571,19 @@ impl eframe::App for AutoWriterApp {
         );
         for action in actions {
             self.handle_action(action);
+        }
+        // Geri sayım yalnız Idle'dan başlar; yine de meşgulken panel açık kalmaz.
+        if self.flow.is_busy() {
+            self.close_settings();
+        }
+        if self.settings_open {
+            let result = settings_panel::show(ui.ctx(), &mut self.settings, &mut self.panel);
+            if result.changed {
+                self.handle_action(Action::SettingsChanged);
+            }
+            if result.close {
+                self.close_settings();
+            }
         }
         if self.update.pending_install.is_some() {
             // "Kuruluyor…" bu karede çizildi; kurulum bir sonraki karede.

@@ -22,7 +22,6 @@ pub const COUNTDOWN_SECONDS: u32 = 4;
 /// `burst_size` / `burst_pause`: her N karakterde kisa mola. 0 = kapali.
 #[derive(Debug, Clone, Copy)]
 pub struct TypingProfile {
-    pub cps_max: u32,
     pub cps_default: u32,
     pub key_hold: Duration,
     pub line_break_extra: Duration,
@@ -38,7 +37,6 @@ pub struct TypingProfile {
 pub const TYPE_CPS_MIN: u32 = 5;
 
 pub const SAFE_PROFILE: TypingProfile = TypingProfile {
-    cps_max: 40,
     cps_default: 25,
     key_hold: Duration::from_millis(12),
     line_break_extra: Duration::from_millis(150),
