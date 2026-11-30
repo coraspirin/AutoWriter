@@ -39,7 +39,8 @@ const TITLE_PT: i32 = 11;
 const CORNER_MARGIN: i32 = 28;
 const NUMBER_PT: i32 = 32;
 /// İlerleme kartı (mantıksal boyutlar).
-const PROGRESS_WIDTH: i32 = 250;
+// 300: en uzun ipucu ("Tahmini kalan: ~59 dk 59 sn · F10 durdurur") tek satıra sığsın diye.
+const PROGRESS_WIDTH: i32 = 300;
 const PROGRESS_HEIGHT: i32 = 136;
 const COUNT_PT: i32 = 18;
 const HINT_PT: i32 = 9;
