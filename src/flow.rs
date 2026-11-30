@@ -4,7 +4,6 @@ use crate::config::{COUNTDOWN_SECONDS, HOTKEY_STOP_LABEL};
 use crate::i18n::{t, K};
 use crate::text::prepare_text;
 
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Idle,
@@ -72,7 +71,11 @@ impl Flow {
             return vec![Effect::ShowCountdown(remaining)];
         }
         self.phase = Phase::Typing;
-        self.status = format!("{}... ({HOTKEY_STOP_LABEL} {})", t(K::Typing), t(K::StopLower));
+        self.status = format!(
+            "{}... ({HOTKEY_STOP_LABEL} {})",
+            t(K::Typing),
+            t(K::StopLower)
+        );
         vec![
             Effect::HideOverlay,
             Effect::StartTyping(std::mem::take(&mut self.pending_text)),

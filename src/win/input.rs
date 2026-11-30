@@ -239,6 +239,8 @@ fn send_input(events: &[INPUT]) -> Result<(), InputError> {
     if code != 0 {
         Err(InputError(crate::i18n::send_failed_with_code(code)))
     } else {
-        Err(InputError(crate::i18n::t(crate::i18n::K::SendFailed).to_string()))
+        Err(InputError(
+            crate::i18n::t(crate::i18n::K::SendFailed).to_string(),
+        ))
     }
 }

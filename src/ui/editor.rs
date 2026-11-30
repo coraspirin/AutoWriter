@@ -127,21 +127,9 @@ fn icon_button(
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), sense);
     let hovered = enabled && response.hovered();
-    let fill = if hovered {
-        c.primary_tint
-    } else {
-        c.card
-    };
-    let color = if enabled {
-        c.primary
-    } else {
-        c.muted
-    };
-    let border = if hovered {
-        c.primary
-    } else {
-        c.border
-    };
+    let fill = if hovered { c.primary_tint } else { c.card };
+    let color = if enabled { c.primary } else { c.muted };
+    let border = if hovered { c.primary } else { c.border };
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(RADIUS), fill);
     painter.rect_stroke(
@@ -159,11 +147,7 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
     match update {
         UpdateView::Hidden => {}
         UpdateView::Checking => {
-            ui.label(
-                RichText::new(t(K::Checking))
-                    .size(12.5)
-                    .color(c.muted),
-            );
+            ui.label(RichText::new(t(K::Checking)).size(12.5).color(c.muted));
         }
         UpdateView::UpToDate => {
             // Sağdan sola düzende önce metin, sonra (solunda) onay işareti.
@@ -179,11 +163,7 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
             let _ = label;
         }
         UpdateView::Failed => {
-            ui.label(
-                RichText::new(t(K::CheckFailed))
-                    .size(12.5)
-                    .color(c.warning),
-            );
+            ui.label(RichText::new(t(K::CheckFailed)).size(12.5).color(c.warning));
         }
         UpdateView::Available(version) => {
             let text = format!("{}  v{version}", t(K::UpdateBtn));
@@ -204,11 +184,7 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
                 ui,
                 text,
                 false,
-                [
-                    c.update_busy_fill,
-                    c.update_busy_border,
-                    c.update_busy_text,
-                ],
+                [c.update_busy_fill, c.update_busy_border, c.update_busy_text],
             );
         }
     }
@@ -405,7 +381,9 @@ fn layout_combo(ui: &mut Ui, selected: &mut String, custom: &[CustomLayout]) -> 
             // Uzun Windows düzen adları kırpılmasın; açılır liste genişlesin.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             for (key, name) in &entries {
-                if ui.selectable_label(selected.as_str() == *key, *name).clicked()
+                if ui
+                    .selectable_label(selected.as_str() == *key, *name)
+                    .clicked()
                     && selected.as_str() != *key
                 {
                     *selected = (*key).to_string();

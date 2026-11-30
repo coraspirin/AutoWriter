@@ -298,9 +298,8 @@ pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
     if !can_self_install() {
         return Err(t(K::ErrExeOnly).to_string());
     }
-    let replace_failed = |e: std::io::Error| {
-        format!("{} ({e}). {}", t(K::ErrReplace), t(K::ErrWritePerm))
-    };
+    let replace_failed =
+        |e: std::io::Error| format!("{} ({e}). {}", t(K::ErrReplace), t(K::ErrWritePerm));
     let current = std::env::current_exe().map_err(replace_failed)?;
     let old = old_path(&current);
 

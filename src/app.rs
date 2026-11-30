@@ -18,8 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{
-    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY,
-    WINDOW_TITLE,
+    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY, WINDOW_TITLE,
 };
 use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
@@ -473,10 +472,8 @@ impl AutoWriterApp {
                 let effects = self.flow.stop();
                 self.apply(effects);
             }
-            Action::SettingsChanged => {
-                settings::save_to(SETTINGS_PATH, &self.settings);
-                apply_appearance(&self.ctx, &self.settings, &self.overlay);
-            }
+            // Ana ekrandaki değişiklikler yalnızca kaydedilir; görünüm değişmez.
+            Action::SettingsChanged => settings::save_to(SETTINGS_PATH, &self.settings),
             Action::OpenSettings => {
                 if !self.flow.is_busy() {
                     self.settings_open = true;
@@ -506,6 +503,22 @@ fn apply_appearance(ctx: &egui::Context, settings: &Settings, overlay: &Overlay)
     i18n::set_lang(settings.language);
     overlay.set_accent(theme::accent_rgb(settings.palette));
     ctx.request_repaint();
+}
+
+/// Boşta durum satırını geçerli dilde yeniden kurar; (durum, hata işareti) döner.
+/// Kısayol kaydı başarısızsa uyarı, değilse "Hazır" gösterilir; eski duruma eşit
+/// bayat hata işareti temizlenir.
+fn refresh_idle_status(
+    hotkey_missing: bool,
+    status: &str,
+    error: Option<String>,
+) -> (String, Option<String>) {
+    if hotkey_missing && error.as_deref() == Some(status) {
+        let warn = i18n::hotkey_in_use(HOTKEY_STOP_LABEL);
+        return (warn.clone(), Some(warn));
+    }
+    let error = error.filter(|e| e != status);
+    (i18n::t(i18n::K::Ready).to_string(), error)
 }
 
 fn open_url(url: &str) {
@@ -580,9 +593,22 @@ impl eframe::App for AutoWriterApp {
             self.close_settings();
         }
         if self.settings_open {
+            let old_lang = self.settings.language;
             let result = settings_panel::show(ui.ctx(), &mut self.settings, &mut self.panel);
             if result.changed {
                 self.handle_action(Action::SettingsChanged);
+                // Görünüm (tema/dil/vurgu) yalnızca ayarlar panelinden değişir.
+                apply_appearance(&self.ctx, &self.settings, &self.overlay);
+                if old_lang != self.settings.language && !self.flow.is_busy() {
+                    // Bekleyen durum satırını yeni dilde yeniden kur.
+                    let (status, error) = refresh_idle_status(
+                        self.hotkey.is_none(),
+                        &self.flow.status,
+                        self.error_status.take(),
+                    );
+                    self.flow.status = status;
+                    self.error_status = error;
+                }
             }
             if result.close {
                 self.close_settings();
@@ -595,5 +621,26 @@ impl eframe::App for AutoWriterApp {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_status_rebuilds_ready_and_clears_stale_error() {
+        let (st, err) = refresh_idle_status(false, "eski", Some("eski".into()));
+        assert_eq!(st, i18n::t(i18n::K::Ready));
+        assert_eq!(err, None);
+        let (_, err) = refresh_idle_status(false, "x", Some("başka".into()));
+        assert_eq!(err.as_deref(), Some("başka"));
+    }
+
+    #[test]
+    fn refresh_status_rebuilds_hotkey_warning() {
+        let (st, err) = refresh_idle_status(true, "eski", Some("eski".into()));
+        assert_eq!(st, i18n::hotkey_in_use(HOTKEY_STOP_LABEL));
+        assert_eq!(err, Some(st));
     }
 }

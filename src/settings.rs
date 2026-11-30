@@ -179,8 +179,8 @@ fn format_custom_layouts(list: &[CustomLayout]) -> String {
 
 fn read_layout(key: &RegKey, custom: &[CustomLayout]) -> Option<String> {
     let text: String = key.get_value("target_layout").ok()?;
-    let known = TARGET_LAYOUTS.iter().any(|(k, _)| *k == text)
-        || custom.iter().any(|l| l.klid == text);
+    let known =
+        TARGET_LAYOUTS.iter().any(|(k, _)| *k == text) || custom.iter().any(|l| l.klid == text);
     known.then_some(text)
 }
 

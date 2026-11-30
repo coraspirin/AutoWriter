@@ -10,8 +10,8 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
 };
 
-use crate::i18n::{t, K};
 use crate::config::{TypingProfile, PROGRESS_EMIT_INTERVAL};
+use crate::i18n::{t, K};
 use crate::win::input::{
     held_modifiers, release_injected_modifiers, release_modifier_keys, resolve_char,
     send_keystroke, send_scancode, send_unicode, InputError, SC_DELETE, SC_HOME, SC_RETURN,
@@ -373,7 +373,14 @@ pub fn run_typing(
     let result = if text.is_empty() {
         Ok(())
     } else {
-        run_inner(&text, layout_klid.as_deref(), &opts, &cancel, focus_ok.as_ref(), &tx)
+        run_inner(
+            &text,
+            layout_klid.as_deref(),
+            &opts,
+            &cancel,
+            focus_ok.as_ref(),
+            &tx,
+        )
     };
     let event = match result {
         Ok(()) => TypingEvent::Finished {
@@ -555,7 +562,9 @@ mod tests {
 
     #[test]
     fn cancel_mid_text_releases_and_stops() {
-        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let c = AtomicBool::new(false);
         let mut r = Recorder::new();
         r.cancel_after = Some((2, &c));
@@ -567,7 +576,9 @@ mod tests {
 
     #[test]
     fn focus_lost_cancels_before_any_char() {
-        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut r = Recorder::new();
         let c = AtomicBool::new(false);
         let (res, _) = run(&mut r, "abc", &[], &opts(true), &c, &|| false);
@@ -686,7 +697,9 @@ mod tests {
 
     #[test]
     fn messages_follow_language() {
-        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let c = AtomicBool::new(true);
         let mut r = Recorder::new();
@@ -697,7 +710,9 @@ mod tests {
 
     #[test]
     fn layout_failure_sends_no_keys() {
-        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         crate::i18n::set_lang(crate::i18n::Lang::Tr);
         let (tx, rx) = std::sync::mpsc::channel();
         run_typing(

@@ -39,7 +39,8 @@ const TITLE_PT: i32 = 11;
 const CORNER_MARGIN: i32 = 28;
 const NUMBER_PT: i32 = 32;
 /// İlerleme kartı (mantıksal boyutlar).
-// 300: en uzun ipucu ("Tahmini kalan: ~59 dk 59 sn · F10 durdurur") tek satıra sığsın diye.
+// 300: tipik ipuçları ("Tahmini kalan: ~12 dk 4 sn · F10 durdurur") tek satıra sığar;
+// bir saati aşan metinlerde "~123 dk 4 sn" gibi uzar, bu yüzden genişlik pay bırakılarak seçildi.
 const PROGRESS_WIDTH: i32 = 300;
 const PROGRESS_HEIGHT: i32 = 136;
 const COUNT_PT: i32 = 18;
@@ -77,7 +78,11 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Content {
     Countdown(u32),
-    Progress { done: usize, total: usize, remaining: Duration },
+    Progress {
+        done: usize,
+        total: usize,
+        remaining: Duration,
+    },
 }
 
 static CONTENT: Mutex<Content> = Mutex::new(Content::Countdown(0));
@@ -156,7 +161,11 @@ impl Overlay {
     /// Yazma ilerlemesini gösterir. İlk çağrıda kart köşeye yerleşir;
     /// sonrakiler yalnızca yeniden çizer (imleç taşınsa da kart yerinde kalır).
     pub fn show_progress(&self, done: usize, total: usize, remaining: Duration) {
-        let c = Content::Progress { done, total, remaining };
+        let c = Content::Progress {
+            done,
+            total,
+            remaining,
+        };
         let placed = matches!(content(), Content::Progress { .. }) && self.visible();
         if placed && content() == c {
             return;
@@ -322,7 +331,11 @@ unsafe fn paint(hwnd: HWND) {
     SetBkMode(hdc, TRANSPARENT);
     match content() {
         Content::Countdown(n) => paint_countdown(hdc, &client, n),
-        Content::Progress { done, total, remaining } => paint_progress(hdc, &client, done, total, remaining),
+        Content::Progress {
+            done,
+            total,
+            remaining,
+        } => paint_progress(hdc, &client, done, total, remaining),
     }
 
     let _ = EndPaint(hwnd, &ps);
@@ -433,7 +446,12 @@ fn group_thousands(n: usize) -> String {
 
 /// "Tahmini kalan: ~45 sn · F10 durdurur" (geçerli dilde).
 fn hint_text(secs: u64) -> String {
-    format!("{}: {} · {}", t(K::EstRemaining), remaining(secs), t(K::F10Stops))
+    format!(
+        "{}: {} · {}",
+        t(K::EstRemaining),
+        remaining(secs),
+        t(K::F10Stops)
+    )
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -466,7 +484,9 @@ mod tests {
     #[test]
     fn formats_remaining_time() {
         use crate::i18n::{set_lang, Lang};
-        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         set_lang(Lang::Tr);
         assert_eq!(hint_text(45), "Tahmini kalan: ~45 sn · F10 durdurur");
         assert_eq!(hint_text(556), "Tahmini kalan: ~9 dk 16 sn · F10 durdurur");

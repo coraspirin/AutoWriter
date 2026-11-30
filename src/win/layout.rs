@@ -59,7 +59,17 @@ pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
     let mut out: Vec<crate::settings::CustomLayout> = root
         .enum_keys()
         .flatten()
-        .map(|klid| {
+        // IME düzenleri (KLID'in ilk hanesi E) yazmada kullanılamaz.
+        .filter(|klid| !klid.starts_with(['E', 'e']))
+        .filter_map(|klid| {
+            // "Layout File" değeri olmayan kayıtlar gerçek düzen değildir.
+            let has_file = root
+                .open_subkey_with_flags(&klid, KEY_READ)
+                .ok()
+                .is_some_and(|k| k.get_value::<String, _>("Layout File").is_ok());
+            if !has_file {
+                return None;
+            }
             let name = root
                 .open_subkey_with_flags(&klid, KEY_READ)
                 .ok()
@@ -72,10 +82,10 @@ pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
                 })
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| klid.clone());
-            crate::settings::CustomLayout {
+            Some(crate::settings::CustomLayout {
                 klid: klid.to_uppercase(),
                 name,
-            }
+            })
         })
         .collect();
     out.sort_by(|a, b| {
@@ -275,5 +285,6 @@ mod tests {
         assert!(list.iter().any(|l| l.klid == US));
         assert!(list.iter().any(|l| l.klid == TR));
         assert!(list.iter().all(|l| !l.name.is_empty()));
+        assert!(list.iter().all(|l| !l.klid.starts_with('E')));
     }
 }

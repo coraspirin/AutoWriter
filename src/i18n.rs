@@ -1,4 +1,4 @@
-//! TR/EN metin tablosu ve dil seçimi (şimdilik yalnızca gereken anahtarlar).
+//! TR/EN metin tablosu ve dil seçimi.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -42,6 +42,7 @@ pub fn lang() -> Lang {
 
 /// Windows arayüz dili Türkçe (birincil dil 0x1F) ise Tr, değilse En.
 pub fn system_lang() -> Lang {
+    // SAFETY: argümansız sorgu.
     let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
     if id & 0x3FF == 0x1F {
         Lang::Tr
@@ -223,9 +224,9 @@ pub fn up_to_date_tip(version: &str) -> String {
 /// Yeni sürüm düğmesi ipucu.
 pub fn update_ready_tip(new: &str, current: &str) -> String {
     match lang() {
-        Lang::Tr => format!(
-            "Yeni sürüm hazır: v{new} (şu an v{current}). İndirip kurmak için tıklayın."
-        ),
+        Lang::Tr => {
+            format!("Yeni sürüm hazır: v{new} (şu an v{current}). İndirip kurmak için tıklayın.")
+        }
         Lang::En => format!(
             "New version ready: v{new} (currently v{current}). Click to download and install."
         ),
@@ -236,7 +237,9 @@ pub fn update_ready_tip(new: &str, current: &str) -> String {
 pub fn hotkey_in_use(label: &str) -> String {
     match lang() {
         Lang::Tr => format!("Uyarı: {label} kısayolu başka bir uygulama tarafından kullanılıyor."),
-        Lang::En => format!("Warning: the {label} shortcut is already used by another application."),
+        Lang::En => {
+            format!("Warning: the {label} shortcut is already used by another application.")
+        }
     }
 }
 
@@ -274,7 +277,10 @@ pub(crate) mod tests {
         set_lang(Lang::Tr);
         assert_eq!(t(K::LayoutLoadFailed), "Seçili klavye düzeni yüklenemedi");
         set_lang(Lang::En);
-        assert_eq!(t(K::LayoutLoadFailed), "The selected keyboard layout could not be loaded");
+        assert_eq!(
+            t(K::LayoutLoadFailed),
+            "The selected keyboard layout could not be loaded"
+        );
         set_lang(Lang::Tr);
     }
     #[test]
