@@ -8,21 +8,12 @@ use eframe::egui::{
 
 use super::{icons, theme};
 use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUTS, TYPE_CPS_MIN};
-use crate::i18n::{t, K};
+use crate::i18n::{self, t, K};
 use crate::settings::{CustomLayout, Settings};
 
 const TEXT_ID: &str = "editor_text";
 const BUTTON_HEIGHT: f32 = 34.0;
 const RADIUS: u8 = 8;
-
-const INDENT_TOOLTIP: &str = "Kod editörlerinin Enter sonrası eklediği otomatik girintiyi siler \
-(her satırda Shift+Home, Delete).\n\
-Düz metin yazarken kapatmak satır başına zaman kazandırır.";
-const LAYOUT_TOOLTIP: &str = "Yazılan makinenin (ör. RDP'deki uzak bilgisayarın) klavye düzeni.\n\
-Otomatik: bu bilgisayarın düzeni. TR-Q: Türkçe Q. US-US: İngilizce (ABD).\n\
-Uzak makinenin düzeni bu bilgisayardan farklıysa seçin; aksi halde \
-Türkçe harfler ve semboller yanlış çıkar.";
-const PLACEHOLDER: &str = "Yazdırılacak metni buraya girin. Satırlar ve özel karakterler korunur.";
 
 /// Sağ üstteki güncelleme alanının durumu.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -112,7 +103,7 @@ fn header(ui: &mut Ui, update: &UpdateView, busy: bool, actions: &mut Vec<Action
             }
             let enabled = *update != UpdateView::Checking;
             if icon_button(ui, enabled, icons::refresh)
-                .on_hover_text("Güncellemeleri denetle")
+                .on_hover_text(t(K::CheckUpdates))
                 .clicked()
             {
                 actions.push(Action::CheckUpdates);
@@ -169,7 +160,7 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
         UpdateView::Hidden => {}
         UpdateView::Checking => {
             ui.label(
-                RichText::new("Denetleniyor…")
+                RichText::new(t(K::Checking))
                     .size(12.5)
                     .color(c.muted),
             );
@@ -178,34 +169,31 @@ fn update_area(ui: &mut Ui, update: &UpdateView, actions: &mut Vec<Action>) {
             // Sağdan sola düzende önce metin, sonra (solunda) onay işareti.
             let label = ui
                 .label(
-                    RichText::new("Güncel")
+                    RichText::new(t(K::UpToDate))
                         .font(theme::semibold(12.5))
                         .color(c.primary),
                 )
-                .on_hover_text(format!("Bu sürüm (v{APP_VERSION}) en günceli."));
+                .on_hover_text(i18n::up_to_date_tip(APP_VERSION));
             let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
             icons::check(ui.painter(), rect, c.primary);
             let _ = label;
         }
         UpdateView::Failed => {
             ui.label(
-                RichText::new("Denetlenemedi")
+                RichText::new(t(K::CheckFailed))
                     .size(12.5)
                     .color(c.warning),
             );
         }
         UpdateView::Available(version) => {
-            let text = format!("Güncelle  v{version}");
+            let text = format!("{}  v{version}", t(K::UpdateBtn));
             let response = update_button(
                 ui,
                 &text,
                 true,
                 [c.update_fill, c.update_border, c.update_text],
             )
-            .on_hover_text(format!(
-                "Yeni sürüm hazır: v{version} (şu an v{APP_VERSION}). \
-                 İndirip kurmak için tıklayın."
-            ));
+            .on_hover_text(i18n::update_ready_tip(version, APP_VERSION));
             if response.clicked() {
                 actions.push(Action::Update);
             }
@@ -293,7 +281,7 @@ fn text_area(ui: &mut Ui, text: &mut String, font_pt: f32) {
                             .id(id)
                             .frame(Frame::NONE)
                             .font(egui::FontId::proportional(font_pt))
-                            .hint_text(PLACEHOLDER)
+                            .hint_text(t(K::Placeholder))
                             .desired_width(f32::INFINITY)
                             .min_size(size),
                     );
@@ -319,7 +307,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
-                    RichText::new("Hız")
+                    RichText::new(t(K::Speed))
                         .font(theme::semibold(13.0))
                         .color(c.dark_text),
                 );
@@ -352,7 +340,7 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                     actions.push(Action::SettingsChanged);
                 }
                 ui.label(
-                    RichText::new(format!("{}/sn", settings.cps))
+                    RichText::new(format!("{}{}", settings.cps, t(K::PerSec)))
                         .font(theme::semibold(13.0))
                         .color(c.primary),
                 );
@@ -361,16 +349,16 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
                 let indent = ui
                     .checkbox(
                         &mut settings.clear_auto_indent,
-                        RichText::new("Kod girintisini temizle").size(13.0),
+                        RichText::new(t(K::ClearIndent)).size(13.0),
                     )
-                    .on_hover_text(INDENT_TOOLTIP);
+                    .on_hover_text(t(K::IndentTooltip));
                 if indent.changed() {
                     actions.push(Action::SettingsChanged);
                 }
 
                 separator(ui);
                 ui.label(
-                    RichText::new("Hedef klavye")
+                    RichText::new(t(K::TargetKeyboard))
                         .size(13.0)
                         .color(c.dark_text),
                 );
@@ -426,7 +414,7 @@ fn layout_combo(ui: &mut Ui, selected: &mut String, custom: &[CustomLayout]) -> 
             }
         })
         .response
-        .on_hover_text(LAYOUT_TOOLTIP);
+        .on_hover_text(t(K::LayoutTooltip));
     changed
 }
 
@@ -437,7 +425,7 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
         ui.spacing_mut().item_spacing.x = 8.0;
         {
             let run = Button::new(
-                RichText::new("Çalıştır")
+                RichText::new(t(K::Run))
                     .font(theme::semibold(14.0))
                     .color(c.on_primary),
             )
@@ -448,7 +436,7 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
             if ui.add_enabled(!busy, run).clicked() {
                 actions.push(Action::Run);
             }
-            let stop = Button::new(format!("Durdur ({HOTKEY_STOP_LABEL})"))
+            let stop = Button::new(format!("{} ({HOTKEY_STOP_LABEL})", t(K::StopBtn)))
                 .corner_radius(CornerRadius::same(RADIUS))
                 .min_size(egui::vec2(120.0, BUTTON_HEIGHT));
             if ui.add(stop).clicked() {

@@ -19,6 +19,7 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 
 use crate::config::{APP_VERSION, GITHUB_REPO};
+use crate::i18n::{t, K};
 
 const USER_AGENT: &str = "AutoWriter-Updater";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -205,7 +206,7 @@ fn download_agent() -> ureq::Agent {
 
 fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-    let fail = |e: &dyn std::fmt::Display| format!("Güncelleme bilgisi alınamadı: {e}");
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", t(K::ErrUpdateInfo));
     let mut response = agent()
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -226,7 +227,7 @@ fn hex(bytes: &[u8]) -> String {
 /// Exe'yi geçici klasöre indirir ve özetini doğrular.
 pub fn download(rel: &ReleaseInfo, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("AutoWriterUpdate");
-    fs::create_dir_all(&dir).map_err(|e| format!("İndirme başarısız: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", t(K::ErrDownload)))?;
     let target = dir.join(format!("AutoWriter-{}.exe", rel.version));
     let partial = target.with_extension("part");
 
@@ -234,23 +235,23 @@ pub fn download(rel: &ReleaseInfo, mut progress: impl FnMut(u64, u64)) -> Result
         Ok(v) => v,
         Err(e) => {
             let _ = fs::remove_file(&partial);
-            return Err(format!("İndirme başarısız: {e}"));
+            return Err(format!("{}: {e}", t(K::ErrDownload)));
         }
     };
 
     if rel.asset_size != 0 && received != rel.asset_size {
         let _ = fs::remove_file(&partial);
-        return Err("İndirilen dosya eksik, tekrar deneyin.".to_string());
+        return Err(t(K::ErrIncomplete).to_string());
     }
     if let Some(expected) = &rel.asset_sha256 {
         if &digest != expected {
             let _ = fs::remove_file(&partial);
-            return Err("İndirilen dosya doğrulanamadı (SHA-256 uyuşmuyor).".to_string());
+            return Err(t(K::ErrHash).to_string());
         }
     }
     fs::rename(&partial, &target).map_err(|e| {
         let _ = fs::remove_file(&partial);
-        format!("İndirme başarısız: {e}")
+        format!("{}: {e}", t(K::ErrDownload))
     })?;
     Ok(target)
 }
@@ -295,10 +296,10 @@ fn download_to(
 /// bu fonksiyondan sonra uygulamayı kapatmalıdır.
 pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
     if !can_self_install() {
-        return Err("Otomatik kurulum yalnızca exe sürümünde çalışır.".to_string());
+        return Err(t(K::ErrExeOnly).to_string());
     }
     let replace_failed = |e: std::io::Error| {
-        format!("Uygulama dosyası değiştirilemedi ({e}). Klasöre yazma izni olmayabilir.")
+        format!("{} ({e}). {}", t(K::ErrReplace), t(K::ErrWritePerm))
     };
     let current = std::env::current_exe().map_err(replace_failed)?;
     let old = old_path(&current);
@@ -324,7 +325,7 @@ pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
         // Geri al: eski exe yerine dönsün ki uygulama bozulmasın.
         let _ = fs::rename(&old, &current);
         let _ = fs::remove_file(&staged);
-        return Err(format!("Yeni sürüm yerleştirilemedi: {e}"));
+        return Err(format!("{}: {e}", t(K::ErrPlace)));
     }
 
     Command::new(&current)
@@ -332,7 +333,7 @@ pub fn install_and_restart(new_exe: &Path) -> Result<(), String> {
         .arg(std::process::id().to_string())
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .spawn()
-        .map_err(|e| format!("Yeni sürüm başlatılamadı: {e}"))?;
+        .map_err(|e| format!("{}: {e}", t(K::ErrLaunch)))?;
     Ok(())
 }
 

@@ -1,5 +1,4 @@
 //! TR/EN metin tablosu ve dil seçimi (şimdilik yalnızca gereken anahtarlar).
-#![allow(dead_code)] // sonraki görevler kullanana kadar
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -56,6 +55,7 @@ macro_rules! texts {
     ($($k:ident => ($tr:expr, $en:expr)),* $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
         pub enum K { $($k),* }
+        #[cfg(test)]
         pub const ALL: &[K] = &[$(K::$k),*];
         pub fn t(k: K) -> &'static str {
             match (k, lang()) {
@@ -108,6 +108,72 @@ texts! {
     Cancel => ("İptal", "Cancel"),
     SearchLayouts => ("Ad veya KLID ile ara…", "Search by name or KLID…"),
     NoLayoutMatch => ("Eşleşen klavye düzeni yok", "No matching keyboard layout"),
+    // Ana ekran
+    Speed => ("Hız", "Speed"),
+    PerSec => ("/sn", "/s"),
+    ClearIndent => ("Kod girintisini temizle", "Clear code indent"),
+    TargetKeyboard => ("Hedef klavye", "Target keyboard"),
+    CheckUpdates => ("Güncellemeleri denetle", "Check for updates"),
+    Checking => ("Denetleniyor…", "Checking…"),
+    UpToDate => ("Güncel", "Up to date"),
+    CheckFailed => ("Denetlenemedi", "Check failed"),
+    UpdateBtn => ("Güncelle", "Update"),
+    Run => ("Çalıştır", "Run"),
+    StopBtn => ("Durdur", "Stop"),
+    Placeholder => (
+        "Yazdırılacak metni buraya girin. Satırlar ve özel karakterler korunur.",
+        "Enter the text to type here. Lines and special characters are preserved."
+    ),
+    IndentTooltip => (
+        "Kod editörlerinin Enter sonrası eklediği otomatik girintiyi siler (her satırda Shift+Home, Delete).\nDüz metin yazarken kapatmak satır başına zaman kazandırır.",
+        "Removes the automatic indent code editors add after Enter (Shift+Home, Delete on every line).\nTurning it off for plain text saves time per line."
+    ),
+    LayoutTooltip => (
+        "Yazılan makinenin (ör. RDP'deki uzak bilgisayarın) klavye düzeni.\nOtomatik: bu bilgisayarın düzeni. TR-Q: Türkçe Q. US-US: İngilizce (ABD).\nUzak makinenin düzeni bu bilgisayardan farklıysa seçin; aksi halde Türkçe harfler ve semboller yanlış çıkar.",
+        "Keyboard layout of the machine being typed into (e.g. the remote computer over RDP).\nAutomatic: this computer's layout. TR-Q: Turkish Q. US-US: English (US).\nChoose it if the remote layout differs from this computer; otherwise Turkish letters and symbols come out wrong."
+    ),
+    // Durum satırı
+    Ready => ("Hazır", "Ready"),
+    CountdownStatus => ("Geri sayım", "Countdown"),
+    UnitSec => ("sn", "s"),
+    StopLower => ("durdur", "stop"),
+    Stopping => ("Durduruluyor...", "Stopping..."),
+    Closing => ("Kapatılıyor...", "Closing..."),
+    AlreadyRunning => ("Bir yazma işlemi zaten devam ediyor.", "A typing job is already running."),
+    EnterTextFirst => ("Önce yazılacak metni girin.", "Enter the text to type first."),
+    TypingError => ("Yazma hatası", "Typing error"),
+    Unexpected => ("Beklenmeyen hata", "Unexpected error"),
+    WaitTypingUpdate => (
+        "Güncellemek için önce yazma işleminin bitmesini bekleyin.",
+        "Wait for typing to finish before updating."
+    ),
+    // Güncelleme akışı
+    UpdateTitle => ("Güncelleme", "Update"),
+    NewVersion => ("Yeni sürüm", "New version"),
+    CurrentVersion => ("Şu anki sürüm", "Current version"),
+    InstallQuestion => (
+        "İndirilip kurulsun mu? Uygulama kapanıp yeni sürümle yeniden açılacak.",
+        "Download and install? The app will close and reopen with the new version."
+    ),
+    ManualDownload => ("Yeni sürümü elle de indirebilirsiniz:", "You can also download the new version manually:"),
+    Downloading => ("İndiriliyor", "Downloading"),
+    Installing => ("Kuruluyor", "Installing"),
+    InstallingAfterTyping => ("Kuruluyor… (yazma bitince)", "Installing… (when typing ends)"),
+    ErrUpdateInfo => ("Güncelleme bilgisi alınamadı", "Could not fetch update info"),
+    ErrDownload => ("İndirme başarısız", "Download failed"),
+    ErrIncomplete => ("İndirilen dosya eksik, tekrar deneyin.", "The downloaded file is incomplete, try again."),
+    ErrHash => (
+        "İndirilen dosya doğrulanamadı (SHA-256 uyuşmuyor).",
+        "The downloaded file could not be verified (SHA-256 mismatch)."
+    ),
+    ErrExeOnly => (
+        "Otomatik kurulum yalnızca exe sürümünde çalışır.",
+        "Automatic install only works with the exe version."
+    ),
+    ErrReplace => ("Uygulama dosyası değiştirilemedi", "Could not replace the application file"),
+    ErrWritePerm => ("Klasöre yazma izni olmayabilir.", "You may not have write permission to the folder."),
+    ErrPlace => ("Yeni sürüm yerleştirilemedi", "Could not put the new version in place"),
+    ErrLaunch => ("Yeni sürüm başlatılamadı", "Could not start the new version"),
 }
 
 /// Kalan süre metni: "~45 sn" / "~9 dk 16 sn" (En: "~45 s" / "~9 min 16 s").
@@ -121,6 +187,42 @@ pub fn remaining(secs: u64) -> String {
         format!("~{s} {su}")
     } else {
         format!("~{m} {mu} {s} {su}")
+    }
+}
+
+/// İndirme yüzdesi: "%45" / "45%".
+pub fn percent(p: u64) -> String {
+    match lang() {
+        Lang::Tr => format!("%{p}"),
+        Lang::En => format!("{p}%"),
+    }
+}
+
+/// Güncel sürüm ipucu.
+pub fn up_to_date_tip(version: &str) -> String {
+    match lang() {
+        Lang::Tr => format!("Bu sürüm (v{version}) en günceli."),
+        Lang::En => format!("This version (v{version}) is the latest."),
+    }
+}
+
+/// Yeni sürüm düğmesi ipucu.
+pub fn update_ready_tip(new: &str, current: &str) -> String {
+    match lang() {
+        Lang::Tr => format!(
+            "Yeni sürüm hazır: v{new} (şu an v{current}). İndirip kurmak için tıklayın."
+        ),
+        Lang::En => format!(
+            "New version ready: v{new} (currently v{current}). Click to download and install."
+        ),
+    }
+}
+
+/// Kısayol başka uygulamada kullanılıyor uyarısı.
+pub fn hotkey_in_use(label: &str) -> String {
+    match lang() {
+        Lang::Tr => format!("Uyarı: {label} kısayolu başka bir uygulama tarafından kullanılıyor."),
+        Lang::En => format!("Warning: the {label} shortcut is already used by another application."),
     }
 }
 

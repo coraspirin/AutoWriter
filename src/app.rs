@@ -37,7 +37,6 @@ use crate::win::window;
 const TICK: Duration = Duration::from_secs(1);
 const TYPING_POLL: Duration = Duration::from_millis(100);
 const RELEASE_NOTES_MAX_CHARS: usize = 800;
-const MSG_UNEXPECTED: &str = "Beklenmeyen hata";
 
 /// Arka plan iş parçacıklarından UI'ya gelen iletiler.
 enum AppMsg {
@@ -130,9 +129,7 @@ impl AutoWriterApp {
         };
         let mut error_status = None;
         if hotkey.is_none() {
-            flow.status = format!(
-                "Uyarı: {HOTKEY_STOP_LABEL} kısayolu başka bir uygulama tarafından kullanılıyor."
-            );
+            flow.status = i18n::hotkey_in_use(HOTKEY_STOP_LABEL);
             error_status = Some(flow.status.clone());
         }
 
@@ -218,7 +215,7 @@ impl AutoWriterApp {
         self.overlay.show_progress(done, total, remaining);
         // Durdurma/kapatma isteğinden sonra "Durduruluyor..." yazısı ezilmesin.
         if !self.cancel.load(Ordering::Relaxed) {
-            self.flow.status = "Yazılıyor…".to_string();
+            self.flow.status = format!("{}…", i18n::t(i18n::K::Typing));
         }
     }
 
@@ -246,7 +243,7 @@ impl AutoWriterApp {
                 Err(TryRecvError::Empty) => break,
                 // Finished gelmeden kanal kapandı: yazma iş parçacığı panikledi.
                 Err(TryRecvError::Disconnected) => {
-                    finished = Some((false, MSG_UNEXPECTED.to_string(), false));
+                    finished = Some((false, i18n::t(i18n::K::Unexpected).to_string(), false));
                     break;
                 }
             }
@@ -352,7 +349,7 @@ impl AutoWriterApp {
             return;
         }
         if self.flow.is_busy() {
-            self.flow.status = "Güncellemek için önce yazma işleminin bitmesini bekleyin.".into();
+            self.flow.status = i18n::t(i18n::K::WaitTypingUpdate).into();
             return;
         }
         if !updater::can_self_install() {
@@ -370,15 +367,17 @@ impl AutoWriterApp {
             notes = format!("{}…", notes.trim_end());
         }
         let mut message = format!(
-            "Yeni sürüm: v{}\nŞu anki sürüm: v{APP_VERSION}\n\n",
-            release.version
+            "{}: v{}\n{}: v{APP_VERSION}\n\n",
+            i18n::t(i18n::K::NewVersion),
+            release.version,
+            i18n::t(i18n::K::CurrentVersion)
         );
         if !notes.is_empty() {
             message.push_str(&format!("{notes}\n\n"));
         }
-        message.push_str("İndirilip kurulsun mu? Uygulama kapanıp yeni sürümle yeniden açılacak.");
+        message.push_str(i18n::t(i18n::K::InstallQuestion));
         let answer = self.message_box(
-            &format!("{APP_NAME} – Güncelleme"),
+            &format!("{APP_NAME} – {}", i18n::t(i18n::K::UpdateTitle)),
             &message,
             MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1,
         );
@@ -387,7 +386,7 @@ impl AutoWriterApp {
         }
 
         self.update.downloading = true;
-        self.update.view = UpdateView::Working("İndiriliyor… %0".into());
+        self.update.view = UpdateView::Working(Self::downloading_text(0));
         let tx = self.msg_tx.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -409,10 +408,14 @@ impl AutoWriterApp {
         });
     }
 
+    fn downloading_text(p: u64) -> String {
+        format!("{}… {}", i18n::t(i18n::K::Downloading), i18n::percent(p))
+    }
+
     fn on_downloaded(&mut self, result: Result<PathBuf, String>) {
         match result {
             Ok(path) => {
-                self.update.view = UpdateView::Working("Kuruluyor…".into());
+                self.update.view = UpdateView::Working(format!("{}…", i18n::t(i18n::K::Installing)));
                 self.update.pending_install = Some(path);
             }
             Err(e) => self.on_update_failed(&e),
@@ -436,8 +439,8 @@ impl AutoWriterApp {
             None => String::new(),
         };
         self.message_box(
-            &format!("{APP_NAME} – Güncelleme"),
-            &format!("{message}\n\nYeni sürümü elle de indirebilirsiniz:\n{page}"),
+            &format!("{APP_NAME} – {}", i18n::t(i18n::K::UpdateTitle)),
+            &format!("{message}\n\n{}\n{page}", i18n::t(i18n::K::ManualDownload)),
             MB_OK | MB_ICONWARNING,
         );
     }
@@ -453,7 +456,7 @@ impl AutoWriterApp {
                 }
                 AppMsg::CheckDone(result) => self.on_check_done(result),
                 AppMsg::DownloadPercent(p) => {
-                    self.update.view = UpdateView::Working(format!("İndiriliyor… %{p}"));
+                    self.update.view = UpdateView::Working(Self::downloading_text(p));
                 }
                 AppMsg::Downloaded(result) => self.on_downloaded(result),
             }
@@ -538,11 +541,11 @@ impl eframe::App for AutoWriterApp {
         }
         if self.update.pending_install.is_some() && self.flow.is_busy() {
             // Geri sayım/yazma sürerken kurulum bekler; Idle olunca devam eder.
-            self.update.view = UpdateView::Working("Kuruluyor… (yazma bitince)".into());
+            self.update.view = UpdateView::Working(i18n::t(i18n::K::InstallingAfterTyping).into());
         } else if self.update.install_armed {
             self.update.install_armed = false;
             if let Some(path) = self.update.pending_install.take() {
-                self.update.view = UpdateView::Working("Kuruluyor…".into());
+                self.update.view = UpdateView::Working(format!("{}…", i18n::t(i18n::K::Installing)));
                 self.install(path);
             }
         }
