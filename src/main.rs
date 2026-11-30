@@ -5,6 +5,7 @@ mod config;
 mod flow;
 mod focus;
 mod hotkey;
+mod i18n;
 mod settings;
 mod text;
 mod typing;
