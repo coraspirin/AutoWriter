@@ -102,7 +102,6 @@ impl Default for Settings {
 
 impl Settings {
     /// Sabit anahtar ya da ozel KLID icin KLID; "auto"/bilinmeyen -> `None`.
-    #[allow(dead_code)] // run_typing ozel duzenleri kabul edince app.rs kullanir
     pub fn klid_for(&self, key: &str) -> Option<String> {
         if let Some((_, klid)) = TARGET_LAYOUTS.iter().find(|(k, _)| *k == key) {
             return klid.map(str::to_string);

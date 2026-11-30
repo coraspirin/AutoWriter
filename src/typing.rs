@@ -10,6 +10,7 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
 };
 
+use crate::i18n::{t, K};
 use crate::config::{TypingProfile, PROGRESS_EMIT_INTERVAL};
 use crate::win::input::{
     held_modifiers, release_injected_modifiers, release_modifier_keys, resolve_char,
@@ -21,9 +22,6 @@ use crate::win::timing::{precise_sleep, TimerResolution};
 
 const MODIFIER_RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
 const CANCEL_POLL: Duration = Duration::from_millis(20);
-const MSG_CANCELLED: &str = "İşlem durduruldu.";
-const MSG_FOCUS_LOST: &str = "Odak değişti, yazma durduruldu.";
-const MSG_DONE: &str = "Yazma işlemi tamamlandı";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Special {
@@ -94,12 +92,69 @@ impl From<InputError> for TypingError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypingEvent {
-    Progress(usize, usize),
+    Progress {
+        done: usize,
+        total: usize,
+        remaining: Duration,
+    },
     Finished {
         ok: bool,
         message: String,
         cancelled: bool,
     },
+}
+
+/// Tahmini kalan süre tablosu: `type_loop` çizelgesini taklit eder.
+/// Uzunluk `n+1`; `table[i]` = `i` karakter yazılmışken kalan süre, `table[n]` = 0.
+pub fn remaining_table(
+    text: &str,
+    cps: u32,
+    profile: &TypingProfile,
+    clear_auto_indent: bool,
+    dead_keys: &HashSet<char>,
+) -> Vec<Duration> {
+    let interval = Duration::from_nanos(1_000_000_000 / u64::from(cps.max(1)));
+    let hold = profile.key_hold;
+    let n = text.chars().count();
+    let mut costs = Vec::with_capacity(n);
+    let mut prev: Option<char> = None;
+    for (i, ch) in text.chars().enumerate() {
+        let index = i + 1;
+        let prev_word = prev.is_some_and(|p| !p.is_whitespace());
+        let pre = if ch == '\n' && prev_word {
+            profile.word_break_extra
+        } else {
+            Duration::ZERO
+        };
+        let keys: u32 = match ch {
+            '\n' if clear_auto_indent => 3,
+            '\n' => 1,
+            c if dead_keys.contains(&c) => 2,
+            _ => 1,
+        };
+        let inline = if ch == '\n' && clear_auto_indent {
+            profile.word_break_extra
+        } else {
+            Duration::ZERO
+        };
+        let mut extra = Duration::ZERO;
+        if ch == '\n' {
+            extra += profile.line_break_extra;
+        }
+        if profile.burst_size != 0 && index % profile.burst_size == 0 {
+            extra += profile.burst_pause;
+        }
+        if ch == ' ' && prev_word {
+            extra += profile.word_break_extra;
+        }
+        costs.push(pre + interval.max(hold * keys + inline) + extra);
+        prev = Some(ch);
+    }
+    let mut table = vec![Duration::ZERO; n + 1];
+    for i in (0..n).rev() {
+        table[i] = table[i + 1] + costs[i];
+    }
+    table
 }
 
 /// Mutlak zaman çizelgesi: geride kalındıysa kaybedilen süre yığılarak telafi
@@ -110,7 +165,7 @@ pub fn next_deadline(prev: Instant, interval: Duration, now: Instant, extra: Dur
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), TypingError> {
     if cancel.load(Ordering::Relaxed) {
-        Err(TypingError::Cancelled(MSG_CANCELLED.to_string()))
+        Err(TypingError::Cancelled(t(K::Cancelled).to_string()))
     } else {
         Ok(())
     }
@@ -191,7 +246,7 @@ fn type_loop(
         let index = i + 1;
         check_cancel(cancel)?;
         if !focus_ok() {
-            return Err(TypingError::Cancelled(MSG_FOCUS_LOST.to_string()));
+            return Err(TypingError::Cancelled(t(K::FocusLost).to_string()));
         }
         if ch == '\n' && prev.is_some_and(|p| !p.is_whitespace()) {
             // Kelimeyi bitiren Enter: son harf editörde işlenmeden Enter gelirse
@@ -261,7 +316,7 @@ fn wait_for_modifier_release(cancel: &AtomicBool) -> Result<(), TypingError> {
 
 fn run_inner(
     text: &str,
-    layout_klid: Option<&'static str>,
+    layout_klid: Option<&str>,
     opts: &TypingOptions,
     cancel: &AtomicBool,
     focus_ok: &dyn Fn() -> bool,
@@ -275,8 +330,20 @@ fn run_inner(
     let dead_keys = detect_dead_keys(text.chars(), layout.hkl);
     wait_for_modifier_release(cancel)?;
     let mut out = Win32Output { layout };
-    let mut progress = |done, total| {
-        let _ = tx.send(TypingEvent::Progress(done, total));
+    let table = remaining_table(
+        text,
+        opts.cps,
+        &opts.profile,
+        opts.clear_auto_indent,
+        &dead_keys,
+    );
+    let mut progress = |done: usize, total: usize| {
+        let remaining = table.get(done).copied().unwrap_or(Duration::ZERO);
+        let _ = tx.send(TypingEvent::Progress {
+            done,
+            total,
+            remaining,
+        });
     };
     type_text(
         &mut out,
@@ -292,7 +359,7 @@ fn run_inner(
 /// İş parçacığı girişi. ActiveLayout !Send olduğundan burada, yazma iş parçacığında alınır.
 pub fn run_typing(
     text: String,
-    layout_klid: Option<&'static str>,
+    layout_klid: Option<String>,
     opts: TypingOptions,
     cancel: Arc<AtomicBool>,
     focus_ok: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -306,12 +373,12 @@ pub fn run_typing(
     let result = if text.is_empty() {
         Ok(())
     } else {
-        run_inner(&text, layout_klid, &opts, &cancel, focus_ok.as_ref(), &tx)
+        run_inner(&text, layout_klid.as_deref(), &opts, &cancel, focus_ok.as_ref(), &tx)
     };
     let event = match result {
         Ok(()) => TypingEvent::Finished {
             ok: true,
-            message: MSG_DONE.to_string(),
+            message: t(K::Done).to_string(),
             cancelled: false,
         },
         Err(TypingError::Cancelled(message)) => TypingEvent::Finished {
@@ -488,6 +555,7 @@ mod tests {
 
     #[test]
     fn cancel_mid_text_releases_and_stops() {
+        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let c = AtomicBool::new(false);
         let mut r = Recorder::new();
         r.cancel_after = Some((2, &c));
@@ -499,6 +567,7 @@ mod tests {
 
     #[test]
     fn focus_lost_cancels_before_any_char() {
+        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = Recorder::new();
         let c = AtomicBool::new(false);
         let (res, _) = run(&mut r, "abc", &[], &opts(true), &c, &|| false);
@@ -562,5 +631,91 @@ mod tests {
         assert_eq!(next_deadline(t0, iv, now_late, ex), now_late + ex);
         let now_early = t0 + Duration::from_millis(2);
         assert_eq!(next_deadline(t0, iv, now_early, ex), t0 + iv + ex);
+    }
+
+    fn table_profile() -> TypingProfile {
+        TypingProfile {
+            burst_size: 0,
+            line_break_extra: Duration::ZERO,
+            word_break_extra: Duration::ZERO,
+            key_hold: Duration::ZERO,
+            ..SAFE_PROFILE
+        }
+    }
+
+    #[test]
+    fn remaining_table_plain_text() {
+        let t = remaining_table("abc", 10, &table_profile(), false, &HashSet::new());
+        let ms = |v: u64| Duration::from_millis(v);
+        assert_eq!(t, vec![ms(300), ms(200), ms(100), Duration::ZERO]);
+    }
+
+    #[test]
+    fn remaining_table_key_hold_dominates() {
+        let none = HashSet::new();
+        let t = remaining_table("aaaa", 80, &SAFE_PROFILE, false, &none);
+        assert_eq!(t[0], Duration::from_millis(50));
+        let t = remaining_table("aaaa", 200, &SAFE_PROFILE, false, &none);
+        assert_eq!(t[0], Duration::from_millis(48));
+    }
+
+    #[test]
+    fn remaining_table_counts_pauses() {
+        // cps=40 -> aralik 25 ms; SAFE: hold 12, line 150, word 80, burst 50/100.
+        // a=25, b=25, ' '(kelime sonu)=25+80=105, c=25, d=25,
+        // Enter: pre 80 + max(25, 3*12 + inline 80 = 116) + 150 = 346, x=25.
+        // Toplam = 25+25+105+25+25+346+25 = 576 ms.
+        let t = remaining_table("ab cd\nx", 40, &SAFE_PROFILE, true, &HashSet::new());
+        assert_eq!(t.len(), 8);
+        assert_eq!(t[0], Duration::from_millis(576));
+        assert_eq!(t[7], Duration::ZERO);
+        assert_eq!(t[6], Duration::from_millis(25));
+    }
+
+    #[test]
+    fn remaining_table_burst() {
+        // 50 karakter, aralik 100 ms, burst 50: son karaktere 100 ms mola eklenir.
+        let text = "a".repeat(50);
+        let mut p = table_profile();
+        p.burst_size = 50;
+        p.burst_pause = Duration::from_millis(100);
+        let t = remaining_table(&text, 10, &p, false, &HashSet::new());
+        assert_eq!(t[49], Duration::from_millis(200));
+        assert_eq!(t[0], Duration::from_millis(5100));
+    }
+
+    #[test]
+    fn messages_follow_language() {
+        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let c = AtomicBool::new(true);
+        let mut r = Recorder::new();
+        let (res, _) = run(&mut r, "abc", &[], &opts(true), &c, &|| true);
+        crate::i18n::set_lang(crate::i18n::Lang::Tr);
+        assert_eq!(res, Err(TypingError::Cancelled("Stopped.".into())));
+    }
+
+    #[test]
+    fn layout_failure_sends_no_keys() {
+        let _g = crate::i18n::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_lang(crate::i18n::Lang::Tr);
+        let (tx, rx) = std::sync::mpsc::channel();
+        run_typing(
+            "abc".to_string(),
+            Some("DEADBEEF".to_string()),
+            opts(true),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(|| true),
+            tx,
+        );
+        let events: Vec<TypingEvent> = rx.try_iter().collect();
+        assert_eq!(
+            events,
+            vec![TypingEvent::Finished {
+                ok: false,
+                message: crate::i18n::t(crate::i18n::K::LayoutLoadFailed).to_string(),
+                cancelled: false,
+            }]
+        );
     }
 }

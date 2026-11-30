@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{
-    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, TARGET_LAYOUTS, UPDATE_CHECK_DELAY,
+    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY,
     WINDOW_TITLE,
 };
 use crate::flow::{Effect, Flow, Phase};
@@ -179,13 +179,12 @@ impl AutoWriterApp {
         }
         self.cancel.store(false, Ordering::Relaxed);
         self.focus.lock_target();
-        self.set_progress(0, text.chars().count());
+        let total = text.chars().count();
+        // İlk kart için kaba tahmin; gerçek tablo yazma iş parçacığından gelir.
+        let rough = Duration::from_secs_f64(total as f64 / f64::from(self.settings.cps.max(1)));
+        self.set_progress(0, total, rough);
 
-        // Özel düzenler (&'static str gerektiren run_typing'e) sonraki görevde bağlanır.
-        let layout_klid = TARGET_LAYOUTS
-            .iter()
-            .find(|(k, _)| *k == self.settings.target_layout)
-            .and_then(|(_, klid)| *klid);
+        let layout_klid = self.settings.klid_for(&self.settings.target_layout);
         let opts = TypingOptions {
             cps: self.settings.cps,
             clear_auto_indent: self.settings.clear_auto_indent,
@@ -204,12 +203,12 @@ impl AutoWriterApp {
         self.typing_rx = Some(rx);
     }
 
-    fn set_progress(&mut self, done: usize, total: usize) {
+    fn set_progress(&mut self, done: usize, total: usize, remaining: Duration) {
         if total == 0 {
             return;
         }
         // Sayaç ve kalan süre ekrandaki kartta; durum satırı kısa kalır.
-        self.overlay.show_progress(done, total, self.settings.cps);
+        self.overlay.show_progress(done, total, remaining);
         // Durdurma/kapatma isteğinden sonra "Durduruluyor..." yazısı ezilmesin.
         if !self.cancel.load(Ordering::Relaxed) {
             self.flow.status = "Yazılıyor…".to_string();
@@ -224,7 +223,11 @@ impl AutoWriterApp {
         let mut latest = None;
         loop {
             match rx.try_recv() {
-                Ok(TypingEvent::Progress(done, total)) => latest = Some((done, total)),
+                Ok(TypingEvent::Progress {
+                    done,
+                    total,
+                    remaining,
+                }) => latest = Some((done, total, remaining)),
                 Ok(TypingEvent::Finished {
                     ok,
                     message,
@@ -241,8 +244,8 @@ impl AutoWriterApp {
                 }
             }
         }
-        if let Some((done, total)) = latest {
-            self.set_progress(done, total);
+        if let Some((done, total, remaining)) = latest {
+            self.set_progress(done, total, remaining);
         }
         if let Some((ok, message, cancelled)) = finished {
             self.finish_typing(ok, message, cancelled);

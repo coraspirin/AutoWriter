@@ -2,6 +2,7 @@
 //! ham Win32 penceresi. UI iş parçacığında yaşar; çizim `WM_PAINT` içinde GDI ile.
 
 use std::sync::{Mutex, Once};
+use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -66,7 +67,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Content {
     Countdown(u32),
-    Progress { done: usize, total: usize, cps: u32 },
+    Progress { done: usize, total: usize, remaining: Duration },
 }
 
 static CONTENT: Mutex<Content> = Mutex::new(Content::Countdown(0));
@@ -144,8 +145,8 @@ impl Overlay {
 
     /// Yazma ilerlemesini gösterir. İlk çağrıda kart köşeye yerleşir;
     /// sonrakiler yalnızca yeniden çizer (imleç taşınsa da kart yerinde kalır).
-    pub fn show_progress(&self, done: usize, total: usize, cps: u32) {
-        let c = Content::Progress { done, total, cps };
+    pub fn show_progress(&self, done: usize, total: usize, remaining: Duration) {
+        let c = Content::Progress { done, total, remaining };
         let placed = matches!(content(), Content::Progress { .. }) && self.visible();
         if placed && content() == c {
             return;
@@ -306,7 +307,7 @@ unsafe fn paint(hwnd: HWND) {
     SetBkMode(hdc, TRANSPARENT);
     match content() {
         Content::Countdown(n) => paint_countdown(hdc, &client, n),
-        Content::Progress { done, total, cps } => paint_progress(hdc, &client, done, total, cps),
+        Content::Progress { done, total, remaining } => paint_progress(hdc, &client, done, total, remaining),
     }
 
     let _ = EndPaint(hwnd, &ps);
@@ -349,7 +350,7 @@ unsafe fn paint_countdown(hdc: HDC, client: &RECT, n: u32) {
     );
 }
 
-unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, cps: u32) {
+unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, remaining: Duration) {
     let scale = |v: i32| v * dpi(Some(hdc)) / 96;
     let percent = (done * 100).checked_div(total).unwrap_or(0);
     let mut title = row(client, scale(18), scale(22));
@@ -380,7 +381,7 @@ unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, cps
     }
 
     let mut hint = row(client, scale(98), scale(20));
-    let remaining = total.saturating_sub(done) / cps.max(1) as usize;
+    let remaining = remaining.as_secs() as usize;
     draw_text(
         hdc,
         &format!("{} · F10 durdurur", format_remaining(remaining)),
