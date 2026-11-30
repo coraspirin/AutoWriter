@@ -68,7 +68,7 @@ macro_rules! texts {
 texts! {
     EstRemaining => ("Tahmini kalan", "Est. remaining"),
     F10Stops => ("F10 durdurur", "F10 stops"),
-    LayoutLoadFailed => ("Klavye düzeni yüklenemedi.", "Could not load keyboard layout."),
+    LayoutLoadFailed => ("Seçili klavye düzeni yüklenemedi", "The selected keyboard layout could not be loaded"),
     Cancelled => ("İşlem durduruldu.", "Stopped."),
     FocusLost => ("Odak değişti, yazma durduruldu.", "Focus changed, typing stopped."),
     Done => ("Yazma işlemi tamamlandı", "Typing finished"),
@@ -114,6 +114,15 @@ mod tests {
         set_lang(Lang::En);
         assert_eq!(remaining(45), "~45 s");
         assert_eq!(remaining(556), "~9 min 16 s");
+        set_lang(Lang::Tr);
+    }
+    #[test]
+    fn layout_load_failed_exact_copy() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_lang(Lang::Tr);
+        assert_eq!(t(K::LayoutLoadFailed), "Seçili klavye düzeni yüklenemedi");
+        set_lang(Lang::En);
+        assert_eq!(t(K::LayoutLoadFailed), "The selected keyboard layout could not be loaded");
         set_lang(Lang::Tr);
     }
     #[test]
