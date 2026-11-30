@@ -26,6 +26,82 @@ pub(crate) fn layout_list() -> Vec<isize> {
     }
 }
 
+/// Seçili klavye düzeni yüklenemedi (bilinmeyen KLID veya geçersiz HKL).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutLoadError;
+
+fn klid_registered(klid: &str) -> bool {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    if klid.len() != 8 || !klid.chars().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{klid}"),
+            KEY_READ,
+        )
+        .is_ok()
+}
+
+/// Windows'un bildiği klavye düzenleri (KLID + görünen ad), ada göre sıralı.
+// Ayarlar paneli (Görev 7) bağlanana dek kullanılmıyor.
+#[allow(dead_code)]
+pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let Ok(root) = hklm.open_subkey_with_flags(
+        r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts",
+        KEY_READ,
+    ) else {
+        return Vec::new();
+    };
+    let mut out: Vec<crate::settings::CustomLayout> = root
+        .enum_keys()
+        .flatten()
+        .map(|klid| {
+            let name = root
+                .open_subkey_with_flags(&klid, KEY_READ)
+                .ok()
+                .and_then(|k| {
+                    let display: Option<String> = k
+                        .get_value::<String, _>("Layout Display Name")
+                        .ok()
+                        .and_then(|v| load_indirect_string(&v));
+                    display.or_else(|| k.get_value::<String, _>("Layout Text").ok())
+                })
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| klid.clone());
+            crate::settings::CustomLayout {
+                klid: klid.to_uppercase(),
+                name,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.klid.cmp(&b.klid))
+    });
+    out
+}
+
+/// `@%SystemRoot%\system32\input.dll,-5000` gibi dolaylı dizeyi çözer.
+#[allow(dead_code)]
+fn load_indirect_string(src: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::SHLoadIndirectString;
+    let wide: Vec<u16> = src.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buf = [0u16; 256];
+    // SAFETY: kaynak NUL sonlandırılmış, çıktı tamponu geçerli ve boyutu verilmiş.
+    unsafe { SHLoadIndirectString(PCWSTR(wide.as_ptr()), &mut buf, None).ok()? };
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let s = String::from_utf16_lossy(&buf[..len]);
+    (!s.trim().is_empty()).then_some(s)
+}
+
 /// Yazma süresince hedef klavye düzenini sağlar. `klid` None ise bu iş parçacığının
 /// düzeni kullanılır. Düzen sistemde yüklü değilse KLF_ACTIVATE OLMADAN yüklenir
 /// (kullanıcının aktif düzeni değişmez) ve Drop'ta geri kaldırılır; böylece dil
@@ -36,30 +112,32 @@ pub struct ActiveLayout {
 }
 
 impl ActiveLayout {
-    pub fn acquire(klid: Option<&str>) -> ActiveLayout {
+    pub fn acquire(klid: Option<&str>) -> Result<ActiveLayout, LayoutLoadError> {
         // SAFETY: argümansız sorgu.
         let current = || unsafe { GetKeyboardLayout(0) };
         let Some(klid) = klid else {
-            return ActiveLayout {
+            return Ok(ActiveLayout {
                 hkl: current(),
                 unload_on_drop: false,
-            };
+            });
         };
 
+        // LoadKeyboardLayoutW bilinmeyen KLID için de bir HKL döndürebilir; önce
+        // sistemin düzen kaydında gerçekten var olduğunu doğrula.
+        if !klid_registered(klid) {
+            return Err(LayoutLoadError);
+        }
         let loaded_before = layout_list();
         let wide: Vec<u16> = klid.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: `wide` NUL sonlandırılmış ve çağrı boyunca canlı.
         let loaded = unsafe { LoadKeyboardLayoutW(PCWSTR(wide.as_ptr()), KLF_NOTELLSHELL) };
         match loaded {
-            Ok(hkl) if !hkl.is_invalid() => ActiveLayout {
+            Ok(hkl) if !hkl.is_invalid() => Ok(ActiveLayout {
                 hkl,
                 unload_on_drop: !loaded_before.contains(&(hkl.0 as isize)),
-            },
-            // Yüklenemezse yerel düzenle devam et; yazma tamamen durmasın.
-            _ => ActiveLayout {
-                hkl: current(),
-                unload_on_drop: false,
-            },
+            }),
+            // Yüklenemezse sessizce yerel düzene düşmek yanlış karakter yazar; hata ver.
+            _ => Err(LayoutLoadError),
         }
     }
 }
@@ -142,7 +220,7 @@ mod tests {
     #[test]
     fn us_layout_resolves_chars() {
         let _g = LAYOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let us = ActiveLayout::acquire(Some(US));
+        let us = ActiveLayout::acquire(Some(US)).unwrap();
         assert_eq!(
             resolve_char('a', us.hkl),
             Some(KeyStroke {
@@ -160,7 +238,7 @@ mod tests {
     #[test]
     fn tr_layout_resolves_altgr_and_dead_keys() {
         let _g = LAYOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tr = ActiveLayout::acquire(Some(TR));
+        let tr = ActiveLayout::acquire(Some(TR)).unwrap();
         let at = resolve_char('@', tr.hkl).unwrap();
         assert!(at.altgr && !at.shift);
         assert!(resolve_char('ş', tr.hkl).is_some());
@@ -174,11 +252,31 @@ mod tests {
         let _g = LAYOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = layout_list();
         {
-            let _tr = ActiveLayout::acquire(Some(TR));
-            let _us = ActiveLayout::acquire(Some(US));
+            let _tr = ActiveLayout::acquire(Some(TR)).unwrap();
+            let _us = ActiveLayout::acquire(Some(US)).unwrap();
         }
         assert_eq!(layout_list(), before);
-        let cur = ActiveLayout::acquire(None);
+        let cur = ActiveLayout::acquire(None).unwrap();
         assert!(!cur.unload_on_drop);
+    }
+
+    #[test]
+    fn unknown_klid_fails() {
+        let _g = LAYOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(ActiveLayout::acquire(Some("DEADBEEF")).is_err());
+    }
+
+    #[test]
+    fn none_is_current_layout() {
+        let _g = LAYOUT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(ActiveLayout::acquire(None).is_ok());
+    }
+
+    #[test]
+    fn available_layouts_contains_us_and_tr() {
+        let list = available_layouts();
+        assert!(list.iter().any(|l| l.klid == US));
+        assert!(list.iter().any(|l| l.klid == TR));
+        assert!(list.iter().all(|l| !l.name.is_empty()));
     }
 }

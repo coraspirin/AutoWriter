@@ -268,7 +268,10 @@ fn run_inner(
     tx: &Sender<TypingEvent>,
 ) -> Result<(), TypingError> {
     let _timer = TimerResolution::new();
-    let layout = ActiveLayout::acquire(layout_klid);
+    // Düzen yüklenemezse hiç tuş gönderilmeden hata verilir.
+    let layout = ActiveLayout::acquire(layout_klid).map_err(|_| {
+        TypingError::Failed(crate::i18n::t(crate::i18n::K::LayoutLoadFailed).to_string())
+    })?;
     let dead_keys = detect_dead_keys(text.chars(), layout.hkl);
     wait_for_modifier_release(cancel)?;
     let mut out = Win32Output { layout };
