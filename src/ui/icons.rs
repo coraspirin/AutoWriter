@@ -88,6 +88,16 @@ pub fn gear(painter: &Painter, rect: Rect, color: Color32) {
     painter.circle_stroke(c, w * 0.14, st);
 }
 
+/// Hakkında: daire içinde "i".
+pub fn info(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let w = rect.width().min(rect.height());
+    let st = stroke(rect, color);
+    painter.circle_stroke(c, w * 0.46, st);
+    painter.circle_filled(c + vec2(0.0, -w * 0.22), st.width * 0.8, color);
+    painter.line_segment([c + vec2(0.0, -w * 0.06), c + vec2(0.0, w * 0.25)], st);
+}
+
 /// Kapat / kaldır: çarpı.
 pub fn close(painter: &Painter, rect: Rect, color: Color32) {
     let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);

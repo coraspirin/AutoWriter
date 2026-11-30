@@ -6,8 +6,10 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_REPO: &str = "coraspirin/AutoWriter";
 pub const UPDATE_CHECK_DELAY: Duration = Duration::from_millis(3000);
 
-pub const APP_NAME: &str = "Coraspirin Auto Writer";
-pub const WINDOW_TITLE: &str = "Coraspirin | Auto Writer";
+pub const APP_NAME: &str = "Auto Writer";
+pub const WINDOW_TITLE: &str = "Auto Writer";
+pub const DEVELOPER: &str = "coraspirin";
+pub const CONTACT_EMAIL: &str = "mucahiderdogan@gmail.com";
 
 pub const WINDOW_MIN_WIDTH: f32 = 640.0;
 pub const WINDOW_MIN_HEIGHT: f32 = 580.0;

@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::{icons, theme};
-use crate::config::{APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUTS, TYPE_CPS_MIN};
+use crate::config::{APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUTS, TYPE_CPS_MIN};
 use crate::i18n::{self, t, K};
 use crate::settings::{CustomLayout, Settings};
 
@@ -37,6 +37,7 @@ pub enum Action {
     CheckUpdates,
     Update,
     OpenSettings,
+    OpenAbout,
 }
 
 /// Durum noktasının rengini belirler.
@@ -83,18 +84,24 @@ fn header(ui: &mut Ui, update: &UpdateView, busy: bool, actions: &mut Vec<Action
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(
-            RichText::new("coraspirin")
+            RichText::new(APP_NAME)
                 .font(theme::semibold(17.0))
                 .color(c.primary),
         );
         ui.label(
-            RichText::new(format!("Auto Writer  v{APP_VERSION}"))
+            RichText::new(format!("v{APP_VERSION}"))
                 .size(12.5)
                 .color(c.muted),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            // Sağdan sola: önce eklenen en sağda (dişli, yenile, güncelleme alanı).
+            // Sağdan sola: önce eklenen en sağda (bilgi, dişli, yenile, güncelleme alanı).
+            if icon_button(ui, !busy, icons::info)
+                .on_hover_text(t(K::About))
+                .clicked()
+            {
+                actions.push(Action::OpenAbout);
+            }
             if icon_button(ui, !busy, icons::gear)
                 .on_hover_text(t(K::Settings))
                 .clicked()

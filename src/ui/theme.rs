@@ -81,9 +81,19 @@ fn on_primary(primary: Color32) -> Color32 {
 fn primary_pair(p: PaletteId) -> (Color32, Color32) {
     match p {
         PaletteId::Coral => (rgb(0xd04c36), rgb(0xe8705c)),
-        PaletteId::Ocean => (rgb(0x1f6fb2), rgb(0x5aa0e0)),
-        PaletteId::Forest => (rgb(0x2f7d4f), rgb(0x5fb383)),
+        PaletteId::Crimson => (rgb(0xb42335), rgb(0xef6b7a)),
+        PaletteId::Rose => (rgb(0xc2306f), rgb(0xf07aa9)),
+        PaletteId::Plum => (rgb(0x8e3a8e), rgb(0xd08ad0)),
         PaletteId::Violet => (rgb(0x7046c2), rgb(0xa283e6)),
+        PaletteId::Indigo => (rgb(0x3b4bc4), rgb(0x8b97f0)),
+        PaletteId::Navy => (rgb(0x1e3a6e), rgb(0x7d9ad6)),
+        PaletteId::Ocean => (rgb(0x1f6fb2), rgb(0x5aa0e0)),
+        PaletteId::Sky => (rgb(0x0a7aa3), rgb(0x45c3e6)),
+        PaletteId::Teal => (rgb(0x0f7c7a), rgb(0x4fc1bd)),
+        PaletteId::Forest => (rgb(0x2f7d4f), rgb(0x5fb383)),
+        PaletteId::Olive => (rgb(0x667520), rgb(0xa9bd52)),
+        PaletteId::Amber => (rgb(0xb35c00), rgb(0xf0a04b)),
+        PaletteId::Brown => (rgb(0x8a5a3c), rgb(0xc99a78)),
         PaletteId::Graphite => (rgb(0x4a5260), rgb(0xa3acb9)),
     }
 }

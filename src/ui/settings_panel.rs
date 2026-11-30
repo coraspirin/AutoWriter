@@ -2,8 +2,9 @@
 //! `settings`'e yazılır; kaydetme ve yeniden uygulama çağıranın işidir.
 
 use eframe::egui::{
-    self, Align, Button, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Modal, Response,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    self, text::LayoutJob, Align, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id,
+    Layout, Margin, Modal, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, TextFormat, Ui,
+    WidgetText,
 };
 
 use super::editor::layout_label;
@@ -14,7 +15,6 @@ use crate::settings::{CustomLayout, FontSize, PaletteId, Settings, SpeedLimit, T
 
 const PANEL_WIDTH: f32 = 440.0;
 const ADD_WIDTH: f32 = 380.0;
-const LABEL_WIDTH: f32 = 96.0;
 const CHIP_HEIGHT: f32 = 28.0;
 
 /// Panelin kareler arası durumu.
@@ -86,9 +86,19 @@ fn mode_label(m: ThemeMode) -> &'static str {
 fn palette_label(p: PaletteId) -> &'static str {
     match p {
         PaletteId::Coral => t(K::PaletteCoral),
-        PaletteId::Ocean => t(K::PaletteOcean),
-        PaletteId::Forest => t(K::PaletteForest),
+        PaletteId::Crimson => t(K::PaletteCrimson),
+        PaletteId::Rose => t(K::PaletteRose),
+        PaletteId::Plum => t(K::PalettePlum),
         PaletteId::Violet => t(K::PaletteViolet),
+        PaletteId::Indigo => t(K::PaletteIndigo),
+        PaletteId::Navy => t(K::PaletteNavy),
+        PaletteId::Ocean => t(K::PaletteOcean),
+        PaletteId::Sky => t(K::PaletteSky),
+        PaletteId::Teal => t(K::PaletteTeal),
+        PaletteId::Forest => t(K::PaletteForest),
+        PaletteId::Olive => t(K::PaletteOlive),
+        PaletteId::Amber => t(K::PaletteAmber),
+        PaletteId::Brown => t(K::PaletteBrown),
         PaletteId::Graphite => t(K::PaletteGraphite),
     }
 }
@@ -120,7 +130,7 @@ fn taken_klids(settings: &Settings) -> Vec<String> {
         .collect()
 }
 
-fn panel_frame(ctx: &egui::Context) -> Frame {
+pub(super) fn panel_frame(ctx: &egui::Context) -> Frame {
     let c = theme::colors(ctx);
     Frame::NONE
         .fill(c.card)
@@ -146,13 +156,9 @@ pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    res.changed |= theme_section(ui, settings);
+                    res.changed |= general_section(ui, settings);
                     ui.separator();
                     res.changed |= keyboards_section(ui, settings, state);
-                    ui.separator();
-                    res.changed |= speed_section(ui, settings);
-                    ui.separator();
-                    res.changed |= language_section(ui, settings);
                 });
         });
     if modal.should_close() {
@@ -165,7 +171,7 @@ pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState
 }
 
 /// Başlık ve sağda ✕; ✕ tıklanırsa true.
-fn title_row(ui: &mut Ui, title: &str) -> bool {
+pub(super) fn title_row(ui: &mut Ui, title: &str) -> bool {
     let c = theme::colors(ui.ctx());
     let mut close = false;
     ui.horizontal(|ui| {
@@ -192,31 +198,33 @@ fn section_title(ui: &mut Ui, text: &str) {
     );
 }
 
-/// Soldaki sabit genişlikli satır etiketi, sağında sarmalanan içerik.
-fn row(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
+/// Çerçevesiz küçük ikon düğmesi (✕ gibi).
+fn small_icon_button(ui: &mut Ui, icon: fn(&egui::Painter, egui::Rect, Color32)) -> Response {
     let c = theme::colors(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(LABEL_WIDTH, CHIP_HEIGHT),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.label(RichText::new(label).size(13.0).color(c.dark_text));
-            },
-        );
-        ui.horizontal_wrapped(content);
-    });
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::click());
+    let hovered = response.hovered();
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), c.primary_tint);
+    }
+    let color = if hovered { c.primary } else { c.muted };
+    icon(ui.painter(), icons::square(rect.center(), 12.0), color);
+    response
 }
 
-/// Seçili-düğme grubu öğesi; isteğe bağlı renk dairesiyle.
-fn chip(ui: &mut Ui, selected: bool, text: &str, dot: Option<Color32>) -> Response {
+/// Satır içi boşluk: düğmeler ve açılır liste arasında.
+const GAP: f32 = 6.0;
+/// Etiket sütunu ile düğmeler arasındaki boşluk.
+const LABEL_GAP: f32 = 12.0;
+
+/// Sabit genişlikli, metni ortalanmış seçili-düğme grubu öğesi.
+fn chip(ui: &mut Ui, selected: bool, text: &str, width: f32) -> Response {
     let c = theme::colors(ui.ctx());
     let color = if selected { c.primary } else { c.dark_text };
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), FontId::proportional(13.0), color);
-    let dot_w = if dot.is_some() { 16.0 } else { 0.0 };
-    let size = egui::vec2(12.0 + dot_w + galley.size().x + 12.0, CHIP_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, CHIP_HEIGHT), Sense::click());
     let hovered = response.hovered();
     let fill = if selected || hovered {
         c.primary_tint
@@ -236,68 +244,175 @@ fn chip(ui: &mut Ui, selected: bool, text: &str, dot: Option<Color32>) -> Respon
         border,
         egui::StrokeKind::Inside,
     );
-    let mut x = rect.left() + 12.0;
-    if let Some(d) = dot {
-        painter.circle_filled(egui::pos2(x + 5.0, rect.center().y), 5.0, d);
-        x += dot_w;
-    }
-    painter.galley(
-        egui::pos2(x, rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
+    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
     response
 }
 
-/// Çerçevesiz küçük ikon düğmesi (✕ gibi).
-fn small_icon_button(ui: &mut Ui, icon: fn(&egui::Painter, egui::Rect, Color32)) -> Response {
+/// Satırı `width` genişliğinde eşit düğmelere böler; seçim değişirse true.
+/// Her satır aynı toplam genişliği kullandığından 2'li, 3'lü ve 4'lü satırların
+/// kenarları alt alta hizalanır.
+fn chip_row<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    current: &mut T,
+    all: &[T],
+    width: f32,
+    text: impl Fn(T) -> String,
+) -> bool {
+    let n = all.len().max(1) as f32;
+    let w = ((width - GAP * (n - 1.0)) / n).floor();
+    let before = *current;
+    for &v in all {
+        if chip(ui, *current == v, &text(v), w).clicked() {
+            *current = v;
+        }
+    }
+    *current != before
+}
+
+/// `width` genişliğinde açılır liste; seçim değişirse true.
+fn dropdown<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    current: &mut T,
+    all: &[T],
+    width: f32,
+    text: impl Fn(T) -> WidgetText,
+) -> bool {
+    let before = *current;
+    // Açılır liste düğmeleriyle aynı yükseklikte olsun.
+    ui.spacing_mut().interact_size.y = CHIP_HEIGHT;
+    ComboBox::from_id_salt(id)
+        .selected_text(text(*current))
+        .width(width) // dış genişlik
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            for &v in all {
+                ui.selectable_value(current, v, text(v));
+            }
+        });
+    *current != before
+}
+
+/// Başında renk dairesi olan metin (renk paleti seçenekleri için).
+fn dotted(s: &str, dot: Color32) -> WidgetText {
+    let font = FontId::proportional(13.0);
+    let mut job = LayoutJob::default();
+    job.append("● ", 0.0, TextFormat::simple(font.clone(), dot));
+    // PLACEHOLDER: metin, widget'ın kendi (seçili/üzerinde) rengiyle çizilir.
+    job.append(s, 0.0, TextFormat::simple(font, Color32::PLACEHOLDER));
+    job.into()
+}
+
+/// Dil, tema ve hız sınırı tek bölümde: soldaki etiketler ortak genişlikte,
+/// sağdaki düğmeler hepsi aynı toplam genişlikte.
+fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
     let c = theme::colors(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::click());
-    let hovered = response.hovered();
-    if hovered {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), c.primary_tint);
-    }
-    let color = if hovered { c.primary } else { c.muted };
-    icon(ui.painter(), icons::square(rect.center(), 12.0), color);
-    response
-}
-
-fn theme_section(ui: &mut Ui, settings: &mut Settings) -> bool {
     let mut changed = false;
     let dark = ui.ctx().theme() == egui::Theme::Dark;
-    section_title(ui, t(K::SecTheme));
-    row(ui, t(K::ModeLabel), |ui| {
-        for &m in ThemeMode::ALL {
-            if chip(ui, settings.theme_mode == m, mode_label(m), None).clicked()
-                && settings.theme_mode != m
-            {
-                settings.theme_mode = m;
-                changed = true;
-            }
+    section_title(ui, t(K::SecGeneral));
+
+    let labels = [
+        t(K::LanguageLabel),
+        t(K::ModeLabel),
+        t(K::PaletteLabel),
+        t(K::FontLabel),
+        t(K::SpeedLimitLabel),
+    ];
+    let label_w = labels
+        .iter()
+        .map(|l| {
+            ui.painter()
+                .layout_no_wrap(l.to_string(), FontId::proportional(13.0), c.dark_text)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        .ceil();
+    let content_w = (ui.available_width() - label_w - LABEL_GAP).floor();
+
+    let row = |ui: &mut Ui, label: &str, content: &mut dyn FnMut(&mut Ui)| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.allocate_ui_with_layout(
+                egui::vec2(label_w + LABEL_GAP, CHIP_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_width(label_w + LABEL_GAP);
+                    ui.label(RichText::new(label).size(13.0).color(c.dark_text));
+                },
+            );
+            content(ui);
+        });
+    };
+
+    row(ui, labels[0], &mut |ui| {
+        // Dil adları her dilde kendi yazımıyla gösterilir.
+        changed |= chip_row(
+            ui,
+            &mut settings.language,
+            &[Lang::Tr, Lang::En],
+            content_w,
+            |l| {
+                match l {
+                    Lang::Tr => "Türkçe",
+                    Lang::En => "English",
+                }
+                .to_string()
+            },
+        );
+    });
+    row(ui, labels[1], &mut |ui| {
+        changed |= chip_row(
+            ui,
+            &mut settings.theme_mode,
+            ThemeMode::ALL,
+            content_w,
+            |m| mode_label(m).to_string(),
+        );
+    });
+    row(ui, labels[2], &mut |ui| {
+        // İki düğme genişliği: 4'lü satırın ilk iki düğmesiyle hizalı.
+        let w = ((content_w - GAP) / 2.0).floor();
+        changed |= dropdown(
+            ui,
+            "palette",
+            &mut settings.palette,
+            PaletteId::ALL,
+            w,
+            |p| dotted(palette_label(p), theme::colors_for(p, dark).primary),
+        );
+    });
+    row(ui, labels[3], &mut |ui| {
+        changed |= chip_row(
+            ui,
+            &mut settings.editor_font,
+            FontSize::ALL,
+            content_w,
+            |f| font_label(f).to_string(),
+        );
+    });
+    let mut limit = settings.speed_limit;
+    row(ui, labels[4], &mut |ui| {
+        if chip_row(ui, &mut limit, SpeedLimit::ALL, content_w, speed_label) {
+            changed = true;
         }
     });
-    row(ui, t(K::PaletteLabel), |ui| {
-        for &p in PaletteId::ALL {
-            let dot = theme::colors_for(p, dark).primary;
-            if chip(ui, settings.palette == p, palette_label(p), Some(dot)).clicked()
-                && settings.palette != p
-            {
-                settings.palette = p;
-                changed = true;
-            }
-        }
-    });
-    row(ui, t(K::FontLabel), |ui| {
-        for &f in FontSize::ALL {
-            if chip(ui, settings.editor_font == f, font_label(f), None).clicked()
-                && settings.editor_font != f
-            {
-                settings.editor_font = f;
-                changed = true;
-            }
-        }
-    });
+    if limit != settings.speed_limit {
+        settings.set_speed_limit(limit);
+    }
+
+    if matches!(settings.speed_limit, SpeedLimit::Fast | SpeedLimit::Turbo) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+            icons::warning(ui.painter(), rect, c.warning);
+            ui.label(
+                RichText::new(t(K::SpeedWarning))
+                    .size(12.5)
+                    .color(c.warning),
+            );
+        });
+    }
     changed
 }
 
@@ -348,50 +463,6 @@ fn keyboards_section(ui: &mut Ui, settings: &mut Settings, state: &mut PanelStat
         }
         None => false,
     }
-}
-
-fn speed_section(ui: &mut Ui, settings: &mut Settings) -> bool {
-    let c = theme::colors(ui.ctx());
-    let mut changed = false;
-    section_title(ui, t(K::SecSpeedLimit));
-    ui.horizontal_wrapped(|ui| {
-        for &s in SpeedLimit::ALL {
-            if chip(ui, settings.speed_limit == s, &speed_label(s), None).clicked()
-                && settings.speed_limit != s
-            {
-                settings.set_speed_limit(s);
-                changed = true;
-            }
-        }
-    });
-    if matches!(settings.speed_limit, SpeedLimit::Fast | SpeedLimit::Turbo) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-            icons::warning(ui.painter(), rect, c.warning);
-            ui.label(
-                RichText::new(t(K::SpeedWarning))
-                    .size(12.5)
-                    .color(c.warning),
-            );
-        });
-    }
-    changed
-}
-
-fn language_section(ui: &mut Ui, settings: &mut Settings) -> bool {
-    let mut changed = false;
-    section_title(ui, t(K::SecLanguage));
-    ui.horizontal(|ui| {
-        // Dil adları her dilde kendi yazımıyla gösterilir.
-        for (l, name) in [(Lang::Tr, "Türkçe"), (Lang::En, "English")] {
-            if chip(ui, settings.language == l, name, None).clicked() && settings.language != l {
-                settings.language = l;
-                changed = true;
-            }
-        }
-    });
-    changed
 }
 
 fn search_focus_id() -> Id {

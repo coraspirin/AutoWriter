@@ -26,6 +26,7 @@ use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
 use crate::i18n;
 use crate::settings::{self, Settings, SETTINGS_PATH};
 use crate::typing::{run_typing, TypingEvent, TypingOptions};
+use crate::ui::about;
 use crate::ui::editor::{self, Action, EditorView, StatusTone, UpdateView};
 use crate::ui::overlay::Overlay;
 use crate::ui::settings_panel::{self, PanelState};
@@ -87,6 +88,8 @@ pub struct AutoWriterApp {
     allow_close: bool,
     /// Ayarlar paneli açık mı; yazma/geri sayım başlayınca kapanır.
     settings_open: bool,
+    /// Hakkında penceresi açık mı.
+    about_open: bool,
     panel: PanelState,
 }
 
@@ -151,6 +154,7 @@ impl AutoWriterApp {
             update: UpdateState::default(),
             allow_close: false,
             settings_open: false,
+            about_open: false,
             panel: PanelState::default(),
         }
     }
@@ -479,6 +483,11 @@ impl AutoWriterApp {
                     self.settings_open = true;
                 }
             }
+            Action::OpenAbout => {
+                if !self.flow.is_busy() {
+                    self.about_open = true;
+                }
+            }
             Action::CheckUpdates => self.check_updates(),
             Action::Update => self.request_update(),
         }
@@ -591,6 +600,10 @@ impl eframe::App for AutoWriterApp {
         // Geri sayım yalnız Idle'dan başlar; yine de meşgulken panel açık kalmaz.
         if self.flow.is_busy() {
             self.close_settings();
+            self.about_open = false;
+        }
+        if self.about_open && about::show(ui.ctx()) {
+            self.about_open = false;
         }
         if self.settings_open {
             let old_lang = self.settings.language;

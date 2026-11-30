@@ -1,5 +1,5 @@
 // Windows sürüm kaynağı, simge ve manifest. Yalnızca Windows hedefinde çalışır.
-const APP_NAME: &str = "Coraspirin Auto Writer";
+const APP_NAME: &str = "Auto Writer";
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/app.ico");

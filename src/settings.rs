@@ -33,7 +33,20 @@ macro_rules! key_enum {
 
 key_enum!(ThemeMode { Light => "light", Dark => "dark", System => "system" });
 key_enum!(PaletteId {
-    Coral => "coral", Ocean => "ocean", Forest => "forest", Violet => "violet",
+    Coral => "coral",
+    Crimson => "crimson",
+    Rose => "rose",
+    Plum => "plum",
+    Violet => "violet",
+    Indigo => "indigo",
+    Navy => "navy",
+    Ocean => "ocean",
+    Sky => "sky",
+    Teal => "teal",
+    Forest => "forest",
+    Olive => "olive",
+    Amber => "amber",
+    Brown => "brown",
     Graphite => "graphite",
 });
 key_enum!(FontSize { Small => "small", Normal => "normal", Large => "large" });
