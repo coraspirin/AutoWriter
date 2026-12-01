@@ -73,14 +73,7 @@ pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
             let name = root
                 .open_subkey_with_flags(&klid, KEY_READ)
                 .ok()
-                .and_then(|k| {
-                    let display: Option<String> = k
-                        .get_value::<String, _>("Layout Display Name")
-                        .ok()
-                        .and_then(|v| load_indirect_string(&v));
-                    display.or_else(|| k.get_value::<String, _>("Layout Text").ok())
-                })
-                .filter(|n| !n.trim().is_empty())
+                .and_then(|k| display_name(&k))
                 .unwrap_or_else(|| klid.clone());
             Some(crate::settings::CustomLayout {
                 klid: klid.to_uppercase(),
@@ -95,6 +88,40 @@ pub fn available_layouts() -> Vec<crate::settings::CustomLayout> {
             .then_with(|| a.klid.cmp(&b.klid))
     });
     out
+}
+
+/// Düzen kaydının görünen adı: yerelleştirilmiş "Layout Display Name", yoksa "Layout Text".
+fn display_name(key: &winreg::RegKey) -> Option<String> {
+    key.get_value::<String, _>("Layout Display Name")
+        .ok()
+        .and_then(|v| load_indirect_string(&v))
+        .or_else(|| key.get_value::<String, _>("Layout Text").ok())
+        .filter(|n| !n.trim().is_empty())
+}
+
+/// Windows'ta bu iş parçacığı için seçili klavye düzeni (KLID + görünen ad).
+/// Uygulama açılırken çağrıldığında kullanıcının varsayılan giriş düzenidir.
+pub fn current_layout() -> Option<crate::settings::CustomLayout> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutNameW;
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+
+    let mut buf = [0u16; 9]; // KL_NAMELENGTH: 8 hane + NUL
+                             // SAFETY: tampon KL_NAMELENGTH boyutunda ve çağrı boyunca canlı.
+    unsafe { GetKeyboardLayoutNameW(&mut buf) }.ok()?;
+    let klid = String::from_utf16_lossy(&buf[..8]).to_uppercase();
+    if !klid_registered(&klid) {
+        return None;
+    }
+    let name = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(
+            format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{klid}"),
+            KEY_READ,
+        )
+        .ok()
+        .and_then(|k| display_name(&k))
+        .unwrap_or_else(|| klid.clone());
+    Some(crate::settings::CustomLayout { klid, name })
 }
 
 /// `@%SystemRoot%\system32\input.dll,-5000` gibi dolaylı dizeyi çözer.

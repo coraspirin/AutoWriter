@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use super::{icons, theme};
-use crate::config::{APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUTS, TYPE_CPS_MIN};
+use crate::config::{APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUT_AUTO, TYPE_CPS_MIN};
 use crate::i18n::{self, t, K};
 use crate::settings::{CustomLayout, Settings};
 
@@ -310,6 +310,9 @@ fn separator(ui: &mut Ui) {
     ui.painter().rect_filled(rect, 0.0, c.divider);
 }
 
+/// Alt ayar şeridindeki satırın yüksekliği (açılır liste yüksekliği).
+const STRIP_ROW_HEIGHT: f32 = 30.0;
+
 fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action>) {
     let c = theme::colors(ui.ctx());
     Frame::NONE
@@ -319,7 +322,11 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            // Sabit yükseklikli satır: tüm öğeler (en uzunu açılır liste) aynı dikey
+            // merkezde hizalanır. `horizontal` varsayılan satır yüksekliğine göre ortalar.
+            let row = egui::vec2(ui.available_width(), STRIP_ROW_HEIGHT);
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_height(STRIP_ROW_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
                     RichText::new(t(K::Speed))
@@ -385,21 +392,10 @@ fn settings_strip(ui: &mut Ui, settings: &mut Settings, actions: &mut Vec<Action
 }
 
 /// Sabit düzen anahtarının görünen adı.
-pub(crate) fn layout_label(key: &str) -> &'static str {
-    match key {
-        "auto" => t(K::LayoutAuto),
-        "tr_q" => "TR-Q",
-        "us" => "US-US",
-        _ => "",
-    }
-}
-
-/// Sabitler, ardından eklenen düzenler (anahtar, görünen ad).
-fn layout_entries(custom: &[CustomLayout]) -> Vec<(&str, &str)> {
-    TARGET_LAYOUTS
-        .iter()
-        .map(|(key, _)| (*key, layout_label(key)))
-        .chain(custom.iter().map(|l| (l.klid.as_str(), l.name.as_str())))
+/// "Otomatik", ardından listedeki düzenler (anahtar, görünen ad).
+fn layout_entries(layouts: &[CustomLayout]) -> Vec<(&str, &str)> {
+    std::iter::once((TARGET_LAYOUT_AUTO, t(K::LayoutAuto)))
+        .chain(layouts.iter().map(|l| (l.klid.as_str(), l.name.as_str())))
         .collect()
 }
 

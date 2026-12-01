@@ -5,7 +5,8 @@ use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
 use crate::config::{
-    CLEAR_AUTO_INDENT_DEFAULT, SAFE_PROFILE, TARGET_LAYOUTS, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
+    CLEAR_AUTO_INDENT_DEFAULT, FALLBACK_LAYOUT, LEGACY_LAYOUT_KEYS, SAFE_PROFILE,
+    TARGET_LAYOUT_AUTO, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
 };
 use crate::i18n::{system_lang, Lang};
 
@@ -75,7 +76,8 @@ impl SpeedLimit {
     }
 }
 
-/// Kullanicinin ekledigi klavye duzeni (8 haneli onaltilik KLID + gorunen ad).
+/// Listedeki klavye duzeni (8 haneli onaltilik KLID + gorunen ad). Varsayilanlar
+/// (TR-Q, US-US) dahil hepsi bu bicimdedir; "sabit" duzen yoktur.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomLayout {
     pub klid: String,
@@ -106,17 +108,24 @@ impl Default for Settings {
             editor_font: FontSize::Normal,
             speed_limit: SpeedLimit::Safe,
             language: system_lang(),
-            custom_layouts: Vec::new(),
+            custom_layouts: default_layouts(),
         }
     }
 }
 
+/// Ilk acilista (ya da liste bos okundugunda) gelen klavye listesi: Windows'ta
+/// secili duzen. Okunamazsa `FALLBACK_LAYOUT`.
+pub fn default_layouts() -> Vec<CustomLayout> {
+    let layout = crate::win::layout::current_layout().unwrap_or_else(|| CustomLayout {
+        klid: FALLBACK_LAYOUT.0.to_string(),
+        name: FALLBACK_LAYOUT.1.to_string(),
+    });
+    vec![layout]
+}
+
 impl Settings {
-    /// Sabit anahtar ya da ozel KLID icin KLID; "auto"/bilinmeyen -> `None`.
+    /// Listedeki KLID icin KLID; "auto"/bilinmeyen -> `None`.
     pub fn klid_for(&self, key: &str) -> Option<String> {
-        if let Some((_, klid)) = TARGET_LAYOUTS.iter().find(|(k, _)| *k == key) {
-            return klid.map(str::to_string);
-        }
         self.custom_layouts
             .iter()
             .find(|l| l.klid == key)
@@ -128,8 +137,16 @@ impl Settings {
         self.cps = self.cps.min(l.max_cps());
     }
 
-    /// Ozel duzeni siler; secili ise "auto"ya doner.
+    /// Son klavye silinemez: listede en az bir duzen kalir.
+    pub fn can_remove_layout(&self) -> bool {
+        self.custom_layouts.len() > 1
+    }
+
+    /// Duzeni siler (son kalan duzen silinmez); secili ise "auto"ya doner.
     pub fn remove_layout(&mut self, klid: &str) {
+        if !self.can_remove_layout() {
+            return;
+        }
         self.custom_layouts.retain(|l| l.klid != klid);
         if self.target_layout == klid {
             self.target_layout = TARGET_LAYOUT_DEFAULT.to_string();
@@ -190,11 +207,23 @@ fn format_custom_layouts(list: &[CustomLayout]) -> String {
         .join(";")
 }
 
-fn read_layout(key: &RegKey, custom: &[CustomLayout]) -> Option<String> {
+/// Hedef duzeni okur. Eski sabit anahtarlar ("tr_q", "us") KLID'e cevrilir ve o duzen
+/// listede yoksa eklenir; boylece yukseltme secimi kaybettirmez.
+fn read_layout(key: &RegKey, layouts: &mut Vec<CustomLayout>) -> Option<String> {
     let text: String = key.get_value("target_layout").ok()?;
-    let known =
-        TARGET_LAYOUTS.iter().any(|(k, _)| *k == text) || custom.iter().any(|l| l.klid == text);
-    known.then_some(text)
+    if text == TARGET_LAYOUT_AUTO {
+        return Some(text);
+    }
+    if let Some((_, klid, name)) = LEGACY_LAYOUT_KEYS.iter().find(|(k, ..)| *k == text) {
+        if !layouts.iter().any(|l| l.klid == *klid) {
+            layouts.push(CustomLayout {
+                klid: (*klid).to_string(),
+                name: (*name).to_string(),
+            });
+        }
+        return Some((*klid).to_string());
+    }
+    layouts.iter().any(|l| l.klid == text).then_some(text)
 }
 
 /// Ayarlari okur; eksik/bozuk degerler varsayilana duser. Eski anahtarlari siler.
@@ -226,6 +255,10 @@ pub fn load_from(path: &str) -> Settings {
     if let Ok(raw) = key.get_value::<String, _>("custom_layouts") {
         s.custom_layouts = parse_custom_layouts(&raw);
     }
+    // Liste hic bos kalmaz: eski surumlerin yazdigi bos liste varsayilanlarla dolar.
+    if s.custom_layouts.is_empty() {
+        s.custom_layouts = default_layouts();
+    }
     // cps hiz sinirina gore, hedef duzen birlesik listeye gore dogrulanir.
     if let Some(cps) = read_cps(&key, s.speed_limit.max_cps()) {
         s.cps = cps;
@@ -233,7 +266,7 @@ pub fn load_from(path: &str) -> Settings {
     if let Some(b) = read_bool(&key, "clear_auto_indent") {
         s.clear_auto_indent = b;
     }
-    if let Some(l) = read_layout(&key, &s.custom_layouts) {
+    if let Some(l) = read_layout(&key, &mut s.custom_layouts) {
         s.target_layout = l;
     }
     s
@@ -301,7 +334,7 @@ mod tests {
             editor_font: FontSize::Normal,
             speed_limit: SpeedLimit::Safe,
             language: crate::i18n::system_lang(),
-            custom_layouts: Vec::new(),
+            custom_layouts: default_layouts(),
         }
     }
 
@@ -362,7 +395,7 @@ mod tests {
         let s = Settings {
             cps: 12,
             clear_auto_indent: false,
-            target_layout: "tr_q".into(),
+            target_layout: "0000041F".into(),
             ..defaults()
         };
         save_to(TEST_PATH, &s);
@@ -404,7 +437,7 @@ mod tests {
         assert_eq!(s.palette, PaletteId::Coral);
         assert_eq!(s.editor_font, FontSize::Normal);
         assert_eq!(s.speed_limit, SpeedLimit::Safe);
-        assert!(s.custom_layouts.is_empty());
+        assert_eq!(s.custom_layouts, default_layouts());
         assert_eq!(s.language, crate::i18n::system_lang());
     }
 
@@ -504,16 +537,75 @@ mod tests {
     #[test]
     fn remove_selected_layout_resets_to_auto() {
         let mut s = Settings {
-            custom_layouts: vec![cl("00000407", "Almanca"), cl("0001041F", "F")],
+            custom_layouts: vec![
+                cl("00000407", "Almanca"),
+                cl("0001041F", "F"),
+                cl("00000409", "US-US"),
+            ],
             target_layout: "00000407".into(),
             ..defaults()
         };
         s.remove_layout("0001041F");
         assert_eq!(s.target_layout, "00000407");
-        assert_eq!(s.custom_layouts.len(), 1);
+        assert_eq!(s.custom_layouts.len(), 2);
         s.remove_layout("00000407");
         assert_eq!(s.target_layout, "auto");
-        assert!(s.custom_layouts.is_empty());
+        assert_eq!(s.custom_layouts, vec![cl("00000409", "US-US")]);
+    }
+
+    #[test]
+    fn last_layout_cannot_be_removed() {
+        let mut s = Settings {
+            custom_layouts: vec![cl("00000409", "US-US")],
+            target_layout: "00000409".into(),
+            ..defaults()
+        };
+        assert!(!s.can_remove_layout());
+        s.remove_layout("00000409");
+        assert_eq!(s.custom_layouts, vec![cl("00000409", "US-US")]);
+        assert_eq!(s.target_layout, "00000409");
+    }
+
+    #[test]
+    fn fresh_settings_have_windows_layout() {
+        let s = Settings::default();
+        assert_eq!(s.custom_layouts.len(), 1);
+        let l = &s.custom_layouts[0];
+        assert_eq!(l.klid.len(), 8);
+        assert!(l.klid.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(!l.name.is_empty());
+        // Okunan KLID gerçekten bu bilgisayarın seçili düzeni.
+        if let Some(cur) = crate::win::layout::current_layout() {
+            assert_eq!(*l, cur);
+        }
+        assert_eq!(s.target_layout, "auto");
+    }
+
+    #[test]
+    fn empty_saved_list_falls_back_to_defaults() {
+        let _g = setup();
+        test_key().set_value("custom_layouts", &"").unwrap();
+        assert_eq!(load_from(TEST_PATH).custom_layouts, default_layouts());
+    }
+
+    #[test]
+    fn legacy_fixed_target_is_migrated_to_klid() {
+        let _g = setup();
+        let k = test_key();
+        k.set_value("custom_layouts", &"00000407=Almanca").unwrap();
+        k.set_value("target_layout", &"tr_q").unwrap();
+        let s = load_from(TEST_PATH);
+        assert_eq!(s.target_layout, "0000041F");
+        assert_eq!(
+            s.custom_layouts,
+            vec![cl("00000407", "Almanca"), cl("0000041F", "TR-Q")]
+        );
+        // Zaten listede olan düzen tekrar eklenmez.
+        k.set_value("custom_layouts", &"00000409=US-US").unwrap();
+        k.set_value("target_layout", &"us").unwrap();
+        let s = load_from(TEST_PATH);
+        assert_eq!(s.target_layout, "00000409");
+        assert_eq!(s.custom_layouts, vec![cl("00000409", "US-US")]);
     }
 
     #[test]
@@ -523,7 +615,8 @@ mod tests {
             ..defaults()
         };
         assert_eq!(s.klid_for("auto"), None);
-        assert_eq!(s.klid_for("tr_q").as_deref(), Some("0000041F"));
+        // Eski sabit anahtarlar artık hedef değil (yüklemede KLID'e çevrilir).
+        assert_eq!(s.klid_for("tr_q"), None);
         assert_eq!(s.klid_for("00000407").as_deref(), Some("00000407"));
         assert_eq!(s.klid_for("zzz"), None);
     }

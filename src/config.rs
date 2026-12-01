@@ -47,13 +47,17 @@ pub const SAFE_PROFILE: TypingProfile = TypingProfile {
     word_break_extra: Duration::from_millis(80),
 };
 
-/// (anahtar, KLID). Etiketler: "auto" i18n'den (`LayoutAuto`), digerleri sabit. `None` = bu bilgisayarin duzeni.
-pub const TARGET_LAYOUTS: &[(&str, Option<&str>)] = &[
-    ("auto", None),
-    ("tr_q", Some("0000041F")),
-    ("us", Some("00000409")),
-];
-pub const TARGET_LAYOUT_DEFAULT: &str = "auto";
+/// Hedef klavye "Otomatik": bu bilgisayarin o anki duzeni kullanilir (klavye degil, secenek).
+pub const TARGET_LAYOUT_AUTO: &str = "auto";
+pub const TARGET_LAYOUT_DEFAULT: &str = TARGET_LAYOUT_AUTO;
+
+/// Windows'un secili duzeni okunamazsa listeye konan duzen: (KLID, ad).
+pub const FALLBACK_LAYOUT: (&str, &str) = ("00000409", "US");
+
+/// Eski surumlerin sabit hedef anahtarlari: (anahtar, KLID, ad). Yuklemede KLID'e
+/// cevrilir; duzen listede yoksa bu adla eklenir.
+pub const LEGACY_LAYOUT_KEYS: &[(&str, &str, &str)] =
+    &[("tr_q", "0000041F", "TR-Q"), ("us", "00000409", "US-US")];
 
 /// Tab'lar yazmadan once her zaman bu kadar bosluga cevrilir.
 pub const TAB_WIDTH: usize = 4;

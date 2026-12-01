@@ -40,14 +40,32 @@ pub fn lang() -> Lang {
     }
 }
 
-/// Windows arayüz dili Türkçe (birincil dil 0x1F) ise Tr, değilse En.
+/// İlk açılış dili: Windows arayüz dili desteklenen dillerdense o, değilse İngilizce.
 pub fn system_lang() -> Lang {
     // SAFETY: argümansız sorgu.
     let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-    if id & 0x3FF == 0x1F {
-        Lang::Tr
-    } else {
-        Lang::En
+    lang_for_langid(id)
+}
+
+/// LANGID'in birincil dilini (alt 10 bit) desteklenen dile eşler; bilinmeyen -> En.
+fn lang_for_langid(id: u16) -> Lang {
+    match id & 0x3FF {
+        0x1F => Lang::Tr, // LANG_TURKISH
+        _ => Lang::En,    // LANG_ENGLISH ve listede olmayan her dil
+    }
+}
+
+#[cfg(test)]
+mod system_lang_tests {
+    use super::*;
+
+    #[test]
+    fn supported_ui_languages_are_kept_others_fall_back_to_english() {
+        assert_eq!(lang_for_langid(0x041F), Lang::Tr); // tr-TR
+        assert_eq!(lang_for_langid(0x0409), Lang::En); // en-US
+        assert_eq!(lang_for_langid(0x0809), Lang::En); // en-GB
+        assert_eq!(lang_for_langid(0x0407), Lang::En); // de-DE: listede yok
+        assert_eq!(lang_for_langid(0x0411), Lang::En); // ja-JP: listede yok
     }
 }
 
@@ -125,7 +143,7 @@ texts! {
     SpeedFast => ("Hızlı", "Fast"),
     SpeedTurbo => ("Turbo", "Turbo"),
     SpeedWarning => ("RDP'de karakter kaçabilir", "Characters may drop over RDP"),
-    BuiltIn => ("(sabit)", "(built-in)"),
+    LastLayout => ("En az bir klavye kalmalı", "At least one keyboard must remain"),
     RemoveLayout => ("Listeden kaldır", "Remove from list"),
     AddKeyboard => ("Klavye ekle", "Add keyboard"),
     Add => ("Ekle", "Add"),

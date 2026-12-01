@@ -1,8 +1,12 @@
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, IsIconic, IsWindow, SetForegroundWindow, ShowWindow,
-    SW_RESTORE,
+    FindWindowW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow, SetForegroundWindow,
+    SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
 };
 
 fn hwnd(h: isize) -> HWND {
@@ -29,6 +33,53 @@ pub fn restore(h: isize) -> bool {
             let _ = ShowWindow(w, SW_RESTORE);
         }
         SetForegroundWindow(w).as_bool()
+    }
+}
+
+/// Pencereyi bulunduğu monitörün çalışma alanının (görev çubuğu hariç) tepesine
+/// hizalar ve yüksekliğini o alana yayar; genişlik korunur. Görünmez DWM kenarlıkları
+/// hesaba katılır, böylece görünen çerçeve tam olarak çalışma alanına oturur.
+pub fn fit_height_to_work_area(h: isize) {
+    let w = hwnd(h);
+    // SAFETY: tüm çıktı yapıları yerel ve çağrı boyunca canlı; geçersiz tutamaçta
+    // çağrılar başarısız olur ve erken çıkılır.
+    unsafe {
+        let mut win = RECT::default();
+        if GetWindowRect(w, &mut win).is_err() {
+            return;
+        }
+        // Görünen çerçeve; alınamazsa pencere dikdörtgeni kullanılır (kenarlık payı 0).
+        let mut vis = win;
+        let _ = DwmGetWindowAttribute(
+            w,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut vis as *mut RECT as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        );
+        let monitor = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return;
+        }
+        let work = info.rcWork;
+        let (pad_l, pad_t) = (vis.left - win.left, vis.top - win.top);
+        let pad_b = win.bottom - vis.bottom;
+        let vis_w = vis.right - vis.left;
+        // Görünen genişlik çalışma alanına sığacak şekilde yatay konum kırpılır.
+        let max_left = (work.right - vis_w).max(work.left);
+        let vis_left = vis.left.clamp(work.left, max_left);
+        let _ = SetWindowPos(
+            w,
+            None,
+            vis_left - pad_l,
+            work.top - pad_t,
+            win.right - win.left,
+            (work.bottom - work.top) + pad_t + pad_b,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 

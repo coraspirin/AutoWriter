@@ -24,13 +24,13 @@ use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
 use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
 use crate::i18n;
-use crate::settings::{self, Settings, SETTINGS_PATH};
+use crate::settings::{self, PaletteId, Settings, SETTINGS_PATH};
 use crate::typing::{run_typing, TypingEvent, TypingOptions};
-use crate::ui::about;
 use crate::ui::editor::{self, Action, EditorView, StatusTone, UpdateView};
 use crate::ui::overlay::Overlay;
 use crate::ui::settings_panel::{self, PanelState};
 use crate::ui::theme;
+use crate::ui::{about, app_icon};
 use crate::updater::{self, ReleaseInfo};
 use crate::win::window;
 
@@ -108,6 +108,8 @@ impl AutoWriterApp {
         };
         if own_hwnd != 0 {
             focus.register_own(own_hwnd);
+            // İlk açılışta pencere çalışma alanı yüksekliğine yayılır (genişlik aynı).
+            window::fit_height_to_work_area(own_hwnd);
         }
         if overlay.hwnd() != 0 {
             focus.register_own(overlay.hwnd());
@@ -511,7 +513,20 @@ fn apply_appearance(ctx: &egui::Context, settings: &Settings, overlay: &Overlay)
     theme::apply(ctx, settings.theme_mode, settings.palette);
     i18n::set_lang(settings.language);
     overlay.set_accent(theme::accent_rgb(settings.palette));
+    set_window_icon(ctx, settings.palette);
     ctx.request_repaint();
+}
+
+/// Pencere ikonunu paletin rengiyle yeniden çizer; palet değişmediyse dokunmaz.
+fn set_window_icon(ctx: &egui::Context, palette: PaletteId) {
+    let id = egui::Id::unique("window_icon_palette");
+    if ctx.data(|d| d.get_temp::<PaletteId>(id)) == Some(palette) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, palette));
+    let primary = theme::colors_for(palette, false).primary;
+    let icon = app_icon::render(primary, app_icon::ICON_PX);
+    ctx.send_viewport_cmd(ViewportCommand::Icon(Some(Arc::new(icon))));
 }
 
 /// Boşta durum satırını geçerli dilde yeniden kurar; (durum, hata işareti) döner.

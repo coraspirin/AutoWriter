@@ -4,12 +4,9 @@
 use eframe::egui::{
     self, text::LayoutJob, Align, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id,
     Layout, Margin, Modal, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, TextFormat, Ui,
-    WidgetText,
 };
 
-use super::editor::layout_label;
 use super::{icons, theme};
-use crate::config::TARGET_LAYOUTS;
 use crate::i18n::{t, Lang, K};
 use crate::settings::{CustomLayout, FontSize, PaletteId, Settings, SpeedLimit, ThemeMode};
 
@@ -121,12 +118,12 @@ fn speed_label(s: SpeedLimit) -> String {
     format!("{name} {}", s.max_cps())
 }
 
-/// Sabit düzenlerin ve eklenmiş düzenlerin KLID'leri (ekleme listesinden elenir).
+/// Listedeki düzenlerin KLID'leri (ekleme listesinden elenir).
 fn taken_klids(settings: &Settings) -> Vec<String> {
-    TARGET_LAYOUTS
+    settings
+        .custom_layouts
         .iter()
-        .filter_map(|(_, klid)| klid.map(str::to_string))
-        .chain(settings.custom_layouts.iter().map(|l| l.klid.clone()))
+        .map(|l| l.klid.clone())
         .collect()
 }
 
@@ -142,7 +139,9 @@ pub(super) fn panel_frame(ctx: &egui::Context) -> Frame {
 /// Ayarlar panelini çizer.
 pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState) -> PanelResult {
     let mut res = PanelResult::default();
-    let max_scroll = (ctx.content_rect().height() - 140.0).max(160.0);
+    // Panel içeriğe göre büyür; pencereye sığmadığında kaydırmaya geçer. Düşülen pay:
+    // üst/alt pencere boşluğu (2×24) + çerçeve dolgusu (2×18) + başlık satırı ve aralık (~36).
+    let max_scroll = (ctx.content_rect().height() - 120.0).max(160.0);
     let modal = Modal::new(Id::unique("settings_panel"))
         .frame(panel_frame(ctx))
         .show(ctx, |ui| {
@@ -159,6 +158,8 @@ pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState
                     res.changed |= general_section(ui, settings);
                     ui.separator();
                     res.changed |= keyboards_section(ui, settings, state);
+                    // Son düğmenin çerçeve çizgisi kaydırma alanının kenarında kırpılmasın.
+                    ui.add_space(2.0);
                 });
         });
     if modal.should_close() {
@@ -218,12 +219,12 @@ const GAP: f32 = 6.0;
 const LABEL_GAP: f32 = 12.0;
 
 /// Sabit genişlikli, metni ortalanmış seçili-düğme grubu öğesi.
-fn chip(ui: &mut Ui, selected: bool, text: &str, width: f32) -> Response {
+fn chip(ui: &mut Ui, selected: bool, text: &str, width: f32, font_pt: f32) -> Response {
     let c = theme::colors(ui.ctx());
     let color = if selected { c.primary } else { c.dark_text };
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(13.0), color);
+        .layout_no_wrap(text.to_owned(), FontId::proportional(font_pt), color);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, CHIP_HEIGHT), Sense::click());
     let hovered = response.hovered();
     let fill = if selected || hovered {
@@ -258,49 +259,111 @@ fn chip_row<T: Copy + PartialEq>(
     width: f32,
     text: impl Fn(T) -> String,
 ) -> bool {
+    chip_row_sized(ui, current, all, width, text, |_| 13.0)
+}
+
+/// `chip_row` gibi; her düğmenin metin boyutu `font_pt` ile seçilir.
+fn chip_row_sized<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    current: &mut T,
+    all: &[T],
+    width: f32,
+    text: impl Fn(T) -> String,
+    font_pt: impl Fn(T) -> f32,
+) -> bool {
     let n = all.len().max(1) as f32;
     let w = ((width - GAP * (n - 1.0)) / n).floor();
     let before = *current;
     for &v in all {
-        if chip(ui, *current == v, &text(v), w).clicked() {
+        if chip(ui, *current == v, &text(v), w, font_pt(v)).clicked() {
             *current = v;
         }
     }
     *current != before
 }
 
-/// `width` genişliğinde açılır liste; seçim değişirse true.
+/// Renk dairesinin düğme kenarlarından (üst/alt/sol) boşluğu.
+const DOT_INSET: f32 = 4.0;
+/// Daire ile metin arası boşluk.
+const DOT_TEXT_GAP: f32 = 8.0;
+
+/// Yüksekliği `rect`'i üstten ve alttan `DOT_INSET` boşlukla dolduran, sola yaslı daire.
+fn paint_dot(ui: &Ui, rect: egui::Rect, color: Color32) {
+    let r = (rect.height() / 2.0 - DOT_INSET).max(2.0);
+    let center = egui::pos2(rect.left() + DOT_INSET + r, rect.center().y);
+    ui.painter().circle_filled(center, r, color);
+}
+
+/// `width` genişliğinde açılır liste; seçim değişirse true. Satırlar düğmelerle aynı
+/// yükseklikte. `dot` verilirse her seçeneğin başına satır yüksekliğini dolduran bir
+/// renk dairesi çizilir (metin karakteri değil çizim).
 fn dropdown<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
     current: &mut T,
     all: &[T],
     width: f32,
-    text: impl Fn(T) -> WidgetText,
+    label: impl Fn(T) -> &'static str,
+    dot: Option<&dyn Fn(T) -> Color32>,
 ) -> bool {
+    let c = theme::colors(ui.ctx());
     let before = *current;
     // Açılır liste düğmeleriyle aynı yükseklikte olsun.
     ui.spacing_mut().interact_size.y = CHIP_HEIGHT;
-    ComboBox::from_id_salt(id)
-        .selected_text(text(*current))
-        .width(width) // dış genişlik
-        .height(320.0)
-        .show_ui(ui, |ui| {
-            for &v in all {
-                ui.selectable_value(current, v, text(v));
-            }
-        });
-    *current != before
-}
-
-/// Başında renk dairesi olan metin (renk paleti seçenekleri için).
-fn dotted(s: &str, dot: Color32) -> WidgetText {
-    let font = FontId::proportional(13.0);
+    let pad = ui.spacing().button_padding.x;
+    let text_x = match dot {
+        Some(_) => DOT_INSET + (CHIP_HEIGHT - 2.0 * DOT_INSET) + DOT_TEXT_GAP,
+        None => pad,
+    };
+    // Seçili metin dairenin sağından başlasın (düğmenin kendi sol dolgusu düşülür).
+    let lead = (text_x - pad).max(0.0);
     let mut job = LayoutJob::default();
-    job.append("● ", 0.0, TextFormat::simple(font.clone(), dot));
     // PLACEHOLDER: metin, widget'ın kendi (seçili/üzerinde) rengiyle çizilir.
-    job.append(s, 0.0, TextFormat::simple(font, Color32::PLACEHOLDER));
-    job.into()
+    job.append(
+        label(*current),
+        lead,
+        TextFormat::simple(FontId::proportional(13.0), Color32::PLACEHOLDER),
+    );
+    let response = ComboBox::from_id_salt(id)
+        .selected_text(job)
+        .width(width) // dış genişlik
+        .height(360.0)
+        .show_ui(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let row_w = ui.available_width();
+            for &v in all {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(row_w, CHIP_HEIGHT), Sense::click());
+                let selected = *current == v;
+                if selected || resp.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(6), c.primary_tint);
+                }
+                if let Some(dot) = dot {
+                    paint_dot(ui, rect, dot(v));
+                }
+                let color = if selected { c.primary } else { c.dark_text };
+                let galley = ui.painter().layout_no_wrap(
+                    label(v).to_owned(),
+                    FontId::proportional(13.0),
+                    color,
+                );
+                let pos = egui::pos2(
+                    rect.left() + text_x,
+                    rect.center().y - galley.size().y / 2.0,
+                );
+                ui.painter().galley(pos, galley, color);
+                if resp.clicked() {
+                    *current = v;
+                    ui.close();
+                }
+            }
+        })
+        .response;
+    if let Some(dot) = dot {
+        paint_dot(ui, response.rect, dot(*current));
+    }
+    *current != before
 }
 
 /// Dil, tema ve hız sınırı tek bölümde: soldaki etiketler ortak genişlikte,
@@ -346,19 +409,19 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
     };
 
     row(ui, labels[0], &mut |ui| {
-        // Dil adları her dilde kendi yazımıyla gösterilir.
-        changed |= chip_row(
+        // Dil adları her dilde kendi yazımıyla gösterilir. Genişlik renk listesiyle aynı.
+        let w = ((content_w - GAP) / 2.0).floor();
+        changed |= dropdown(
             ui,
+            "language",
             &mut settings.language,
             &[Lang::Tr, Lang::En],
-            content_w,
-            |l| {
-                match l {
-                    Lang::Tr => "Türkçe",
-                    Lang::En => "English",
-                }
-                .to_string()
+            w,
+            |l| match l {
+                Lang::Tr => "Türkçe",
+                Lang::En => "English",
             },
+            None,
         );
     });
     row(ui, labels[1], &mut |ui| {
@@ -379,16 +442,19 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
             &mut settings.palette,
             PaletteId::ALL,
             w,
-            |p| dotted(palette_label(p), theme::colors_for(p, dark).primary),
+            palette_label,
+            Some(&|p| theme::colors_for(p, dark).primary),
         );
     });
     row(ui, labels[3], &mut |ui| {
-        changed |= chip_row(
+        // Her düğme kendi yazı boyutunun önizlemesi olarak çizilir.
+        changed |= chip_row_sized(
             ui,
             &mut settings.editor_font,
             FontSize::ALL,
             content_w,
             |f| font_label(f).to_string(),
+            FontSize::points,
         );
     });
     let mut limit = settings.speed_limit;
@@ -419,28 +485,26 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
 fn keyboards_section(ui: &mut Ui, settings: &mut Settings, state: &mut PanelState) -> bool {
     let c = theme::colors(ui.ctx());
     section_title(ui, t(K::SecKeyboards));
-    let fixed = TARGET_LAYOUTS
-        .iter()
-        .map(|(k, _)| layout_label(k))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(fixed).size(13.0).color(c.muted));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(t(K::BuiltIn)).size(12.5).color(c.muted));
-        });
-    });
+    let can_remove = settings.can_remove_layout();
     let mut remove = None;
     for l in &settings.custom_layouts {
         ui.horizontal(|ui| {
             ui.label(RichText::new(&l.name).size(13.0).color(c.text))
                 .on_hover_text(&l.klid);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if small_icon_button(ui, icons::close)
-                    .on_hover_text(t(K::RemoveLayout))
-                    .clicked()
-                {
-                    remove = Some(l.klid.clone());
+                if can_remove {
+                    if small_icon_button(ui, icons::close)
+                        .on_hover_text(t(K::RemoveLayout))
+                        .clicked()
+                    {
+                        remove = Some(l.klid.clone());
+                    }
+                } else {
+                    // Son klavye: ✕ soluk ve tıklanamaz; nedeni ipucunda.
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+                    icons::close(ui.painter(), icons::square(rect.center(), 12.0), c.border);
+                    response.on_hover_text(t(K::LastLayout));
                 }
             });
         });
@@ -651,13 +715,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_panel_taken_includes_fixed_and_custom() {
-        let mut s = Settings::default();
-        s.custom_layouts.push(l("00000407", "Almanca"));
-        let taken = taken_klids(&s);
-        assert!(taken.contains(&"0000041F".to_string()));
-        assert!(taken.contains(&"00000409".to_string()));
-        assert!(taken.contains(&"00000407".to_string()));
-        assert_eq!(taken.len(), 3);
+    fn settings_panel_taken_lists_all_layouts() {
+        let s = Settings {
+            custom_layouts: vec![l("0000041F", "TR-Q"), l("00000407", "Almanca")],
+            ..Settings::default()
+        };
+        assert_eq!(taken_klids(&s), ["0000041F", "00000407"]);
     }
 }

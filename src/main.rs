@@ -42,8 +42,12 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app.png"))
-        .expect("gömülü simge geçerli PNG olmalı");
+    // İkon kayıtlı paletin rengiyle çizilir; açılışta önce varsayılan renk görünmez.
+    let palette = settings::load_from(settings::SETTINGS_PATH).palette;
+    let icon = ui::app_icon::render(
+        ui::theme::colors_for(palette, false).primary,
+        ui::app_icon::ICON_PX,
+    );
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(config::WINDOW_TITLE)
