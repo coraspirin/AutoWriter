@@ -27,7 +27,7 @@ cargo build --release
 
 ## Yeni sürüm yayınlama
 
-1. `Cargo.toml` içindeki `version` değerini artırın (ör. `2.3.0`).
+1. `Cargo.toml` içindeki `version` değerini artırın (ör. `2.4.0`).
 2. Derleyin:
    ```powershell
    cargo build --release
@@ -36,5 +36,5 @@ cargo build --release
    ```powershell
    New-Item -ItemType Directory -Force dist | Out-Null
    Copy-Item target\release\autowriter.exe dist\AutoWriter.exe
-   gh release create v2.3.0 dist\AutoWriter.exe --title "v2.3.0" --notes "Değişiklikler..."
+   gh release create v2.4.0 dist\AutoWriter.exe --title "v2.4.0" --notes "Değişiklikler..."
    ```
