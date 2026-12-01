@@ -255,21 +255,53 @@ fn text_area(ui: &mut Ui, text: &mut String, font_pt: f32) {
         .corner_radius(CornerRadius::same(RADIUS))
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
-            ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let size = ui.available_size();
-                    ui.add(
-                        TextEdit::multiline(text)
-                            .id(id)
-                            .frame(Frame::NONE)
-                            .font(egui::FontId::proportional(font_pt))
-                            .hint_text(t(K::Placeholder))
-                            .desired_width(f32::INFINITY)
-                            .min_size(size),
-                    );
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                text_stats(ui, text);
+                let (line, _) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(line, 0.0, c.divider);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let size = ui.available_size();
+                            ui.add(
+                                TextEdit::multiline(text)
+                                    .id(id)
+                                    .frame(Frame::NONE)
+                                    .font(egui::FontId::proportional(font_pt))
+                                    .hint_text(t(K::Placeholder))
+                                    .desired_width(f32::INFINITY)
+                                    .min_size(size),
+                            );
+                        });
                 });
+            });
         });
+}
+
+/// Metin alanının altındaki ince bilgi satırı: satır ve karakter sayısı.
+fn text_stats(ui: &mut Ui, text: &str) {
+    let c = theme::colors(ui.ctx());
+    let lines = if text.is_empty() {
+        0
+    } else {
+        text.split('\n').count()
+    };
+    let chars = text.chars().filter(|&ch| ch != '\r').count();
+    let size = egui::vec2(ui.available_width(), 14.0);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.label(
+            RichText::new(format!(
+                "{lines} {}  ·  {chars} {}",
+                t(K::LinesUnit),
+                t(K::CharsUnit)
+            ))
+            .size(11.5)
+            .color(c.muted),
+        );
+    });
 }
 
 fn separator(ui: &mut Ui) {

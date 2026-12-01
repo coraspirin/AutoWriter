@@ -135,6 +135,8 @@ texts! {
     // Ana ekran
     Speed => ("Hız", "Speed"),
     PerSec => ("/sn", "/s"),
+    LinesUnit => ("satır", "lines"),
+    CharsUnit => ("karakter", "characters"),
     ClearIndent => ("Kod girintisini temizle", "Clear code indent"),
     TargetKeyboard => ("Hedef klavye", "Target keyboard"),
     CheckUpdates => ("Güncellemeleri denetle", "Check for updates"),
