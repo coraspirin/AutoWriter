@@ -139,19 +139,32 @@ pub(super) fn panel_frame(ctx: &egui::Context) -> Frame {
 /// Ayarlar panelini çizer.
 pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState) -> PanelResult {
     let mut res = PanelResult::default();
-    // Panel içeriğe göre büyür; pencereye sığmadığında kaydırmaya geçer. Düşülen pay:
-    // üst/alt pencere boşluğu (2×24) + çerçeve dolgusu (2×18) + başlık satırı ve aralık (~36).
-    let max_scroll = (ctx.content_rect().height() - 120.0).max(160.0);
+    let frame = panel_frame(ctx);
+    // Panelin dışında, üstte ve altta bırakılan boşluk.
+    const OUTER_GAP: f32 = 24.0;
     let modal = Modal::new(Id::unique("settings_panel"))
-        .frame(panel_frame(ctx))
+        .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(PANEL_WIDTH);
+            let top = ui.cursor().top();
             if title_row(ui, t(K::Settings)) {
                 res.close = true;
             }
             ui.add_space(4.0);
+            // Panel içeriğe göre büyür; pencereye sığmadığında kaydırmaya geçer. Kaydırma
+            // alanına kalan: pencere − dış boşluklar − çerçeve (dolgu + kenar) − başlık
+            // kısmı. Başlık kısmı ölçülür (konumdan bağımsız), tahmin edilmez.
+            let header_h = ui.cursor().top() - top;
+            let chrome = frame.total_margin().sum().y;
+            let max_scroll =
+                (ctx.content_rect().height() - 2.0 * OUTER_GAP - chrome - header_h).max(160.0);
+            // Modal'ın Area'sı içeriği bir önceki karenin boyutuyla sınırlar (kapatıp
+            // açınca da hatırlanır); `min_scrolled_height` ile kaydırma alanı önce tam
+            // `max_scroll`'a açılır, ardından auto_shrink içerik yüksekliğine indirir.
+            // Böylece yeni satır eklenince panel büyür, pencereyi aşınca kaydırır.
             ScrollArea::vertical()
                 .max_height(max_scroll)
+                .min_scrolled_height(max_scroll)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;

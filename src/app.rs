@@ -18,7 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{
-    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY, WINDOW_TITLE,
+    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY,
+    UPDATE_CHECK_INTERVAL, WINDOW_TITLE,
 };
 use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
@@ -313,9 +314,13 @@ impl AutoWriterApp {
     // --- Güncelleme -------------------------------------------------------
 
     fn check_updates(&mut self) {
-        if self.update.checking || self.update.downloading {
+        // İndirilen sürüm kurulmayı beklerken denetim görünümü bozmasın.
+        if self.update.checking || self.update.downloading || self.update.pending_install.is_some()
+        {
             return;
         }
+        // Bir sonraki otomatik denetim bundan bir aralık sonra (elle denetim de sıfırlar).
+        self.update_check_at = Some(Instant::now() + UPDATE_CHECK_INTERVAL);
         self.update.checking = true;
         self.update.view = UpdateView::Checking;
         let tx = self.msg_tx.clone();

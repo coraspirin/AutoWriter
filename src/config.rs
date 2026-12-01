@@ -4,7 +4,10 @@ use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_REPO: &str = "coraspirin/AutoWriter";
+/// Açılıştan sonraki ilk güncelleme denetimi.
 pub const UPDATE_CHECK_DELAY: Duration = Duration::from_millis(3000);
+/// Uygulama açık kaldıkça denetim aralığı (elle denetim sayacı sıfırlar).
+pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub const APP_NAME: &str = "Auto Writer";
 pub const WINDOW_TITLE: &str = "Auto Writer";
