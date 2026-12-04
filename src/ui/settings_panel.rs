@@ -7,8 +7,9 @@ use eframe::egui::{
 };
 
 use super::{icons, theme};
-use crate::i18n::{t, Lang, K};
+use crate::i18n::{self, t, Lang, K};
 use crate::settings::{CustomLayout, FontSize, PaletteId, Settings, SpeedLimit, ThemeMode};
+use crate::shortcuts::{self, HotkeyAction, Shortcut, Shortcuts};
 
 const PANEL_WIDTH: f32 = 440.0;
 const ADD_WIDTH: f32 = 380.0;
@@ -23,6 +24,10 @@ pub struct PanelState {
     layouts: Option<Vec<CustomLayout>>,
     /// Listede tek tıkla seçilen KLID.
     picked: Option<String>,
+    /// Yeni tuşu beklenen kısayol.
+    capturing: Option<HotkeyAction>,
+    /// Yakalama sırasında reddedilen tuşun nedeni.
+    capture_error: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +36,8 @@ pub struct PanelResult {
     pub changed: bool,
     /// Panel kapatılmak istendi (✕, Esc veya dışarı tıklama).
     pub close: bool,
+    /// Bir kısayol yakalanıyor: genel kısayollar askıya alınmalı.
+    pub capturing: bool,
 }
 
 /// Arama için katlama: küçük harf, Türkçe harfler ASCII karşılığına (İ/I/ı → i, ü → u ...).
@@ -136,9 +143,16 @@ pub(super) fn panel_frame(ctx: &egui::Context) -> Frame {
         .inner_margin(Margin::same(18))
 }
 
-/// Ayarlar panelini çizer.
-pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState) -> PanelResult {
+/// Ayarlar panelini çizer. `missing`: kaydedilemeyen kısayollar (uyarı simgesi).
+pub fn show(
+    ctx: &egui::Context,
+    settings: &mut Settings,
+    state: &mut PanelState,
+    missing: &[HotkeyAction],
+) -> PanelResult {
     let mut res = PanelResult::default();
+    // Yakalama sırasında basılan Esc yalnızca yakalamayı iptal eder, paneli kapatmaz.
+    let was_capturing = state.capturing.is_some();
     let frame = panel_frame(ctx);
     // Panelin dışında, üstte ve altta bırakılan boşluk.
     const OUTER_GAP: f32 = 24.0;
@@ -170,14 +184,17 @@ pub fn show(ctx: &egui::Context, settings: &mut Settings, state: &mut PanelState
                     ui.spacing_mut().item_spacing.y = 8.0;
                     res.changed |= general_section(ui, settings);
                     ui.separator();
+                    res.changed |= shortcuts_section(ui, settings, state, missing);
+                    ui.separator();
                     res.changed |= keyboards_section(ui, settings, state);
                     // Son düğmenin çerçeve çizgisi kaydırma alanının kenarında kırpılmasın.
                     ui.add_space(2.0);
                 });
         });
-    if modal.should_close() {
+    if modal.should_close() && !was_capturing {
         res.close = true;
     }
+    res.capturing = state.capturing.is_some();
     if state.add_open {
         res.changed |= add_dialog(ctx, settings, state);
     }
@@ -393,6 +410,8 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
         t(K::PaletteLabel),
         t(K::FontLabel),
         t(K::SpeedLimitLabel),
+        t(K::TabsLabel),
+        t(K::CloseLabel),
     ];
     let label_w = labels
         .iter()
@@ -479,6 +498,27 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
     if limit != settings.speed_limit {
         settings.set_speed_limit(limit);
     }
+    row(ui, labels[5], &mut |ui| {
+        // Hız satırındaki 4'lü düğmelerin ilk ikisiyle aynı genişlik.
+        let w = ((content_w - GAP) / 2.0).floor();
+        let inner = ui.scope(|ui| {
+            chip_row(ui, &mut settings.expand_tabs, &[true, false], w, |on| {
+                t(if on { K::TabsOn } else { K::TabsOff }).to_string()
+            })
+        });
+        changed |= inner.inner;
+        inner.response.on_hover_text(t(K::TabsTooltip));
+    });
+    row(ui, labels[6], &mut |ui| {
+        let w = ((content_w - GAP) / 2.0).floor();
+        let inner = ui.scope(|ui| {
+            chip_row(ui, &mut settings.close_to_tray, &[false, true], w, |tray| {
+                t(if tray { K::CloseTray } else { K::CloseQuit }).to_string()
+            })
+        });
+        changed |= inner.inner;
+        inner.response.on_hover_text(t(K::CloseTooltip));
+    });
 
     if matches!(settings.speed_limit, SpeedLimit::Fast | SpeedLimit::Turbo) {
         ui.horizontal(|ui| {
@@ -490,6 +530,170 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
                     .size(12.5)
                     .color(c.warning),
             );
+        });
+    }
+    changed
+}
+
+fn action_label(a: HotkeyAction) -> &'static str {
+    match a {
+        HotkeyAction::Stop => t(K::ShortcutStop),
+        HotkeyAction::Pause => t(K::ShortcutPause),
+        HotkeyAction::Clipboard => t(K::ShortcutClipboard),
+    }
+}
+
+/// Yakalama sırasında basılan tuşu değerlendirir. `Ok(None)`: henüz uygun tuş
+/// yok (ör. yalnız değiştirici); `Err`: reddedildi (neden metniyle).
+fn captured_shortcut(
+    key: egui::Key,
+    mods: egui::Modifiers,
+    action: HotkeyAction,
+    current: &Shortcuts,
+) -> Result<Option<Shortcut>, String> {
+    let Some(vk) = shortcuts::vk_from_name(key.name()) else {
+        return Ok(None);
+    };
+    let sc = Shortcut {
+        ctrl: mods.ctrl,
+        alt: mods.alt,
+        shift: mods.shift,
+        vk,
+    };
+    if !sc.is_valid() {
+        return Err(t(K::ShortcutNeedsMod).to_string());
+    }
+    if let Some(other) = current.conflict(action, sc) {
+        return Err(i18n::shortcut_taken(action_label(other)));
+    }
+    Ok(Some(sc))
+}
+
+/// Durdur, duraklat/devam ve panodan yaz kısayolları. Düğmeye tıklanınca bir
+/// sonraki tuş basışı yakalanır.
+fn shortcuts_section(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    state: &mut PanelState,
+    missing: &[HotkeyAction],
+) -> bool {
+    let c = theme::colors(ui.ctx());
+    let mut changed = false;
+
+    // Yakalama: Esc iptal eder; uygun tuş kaydedilir.
+    if let Some(action) = state.capturing {
+        let presses: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (key, mods) in presses {
+            if key == egui::Key::Escape {
+                state.capturing = None;
+                state.capture_error = None;
+                break;
+            }
+            match captured_shortcut(key, mods, action, &settings.shortcuts) {
+                Ok(Some(sc)) => {
+                    if settings.shortcuts.get(action) != sc {
+                        settings.shortcuts.set(action, sc);
+                        changed = true;
+                    }
+                    state.capturing = None;
+                    state.capture_error = None;
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => state.capture_error = Some(e),
+            }
+        }
+    }
+
+    ui.horizontal(|ui| {
+        section_title(ui, t(K::SecShortcuts));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let defaults = Shortcuts::default();
+            let reset = ui.add_enabled(
+                settings.shortcuts != defaults,
+                Button::new(RichText::new(t(K::ResetShortcuts)).size(12.0)).small(),
+            );
+            if reset.clicked() {
+                settings.shortcuts = defaults;
+                state.capturing = None;
+                state.capture_error = None;
+                changed = true;
+            }
+        });
+    });
+
+    let label_w = HotkeyAction::ALL
+        .iter()
+        .map(|&a| {
+            ui.painter()
+                .layout_no_wrap(
+                    action_label(a).to_string(),
+                    FontId::proportional(13.0),
+                    c.dark_text,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        .ceil();
+    let content_w = (ui.available_width() - label_w - LABEL_GAP).floor();
+    // Hız satırındaki 4'lü düğmelerin ilk ikisiyle aynı genişlik.
+    let chip_w = ((content_w - GAP) / 2.0).floor();
+
+    for action in HotkeyAction::ALL {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.allocate_ui_with_layout(
+                egui::vec2(label_w + LABEL_GAP, CHIP_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_width(label_w + LABEL_GAP);
+                    ui.label(
+                        RichText::new(action_label(action))
+                            .size(13.0)
+                            .color(c.dark_text),
+                    );
+                },
+            );
+            let active = state.capturing == Some(action);
+            let text = if active {
+                t(K::PressKey).to_string()
+            } else {
+                settings.shortcuts.get(action).label()
+            };
+            let width = if active { content_w } else { chip_w };
+            let response = chip(ui, active, &text, width, 13.0).on_hover_text(t(K::ShortcutTip));
+            if response.clicked() {
+                state.capture_error = None;
+                state.capturing = if active { None } else { Some(action) };
+            }
+            if !active && missing.contains(&action) {
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                icons::warning(ui.painter(), rect, c.warning);
+                resp.on_hover_text(i18n::hotkey_in_use(&settings.shortcuts.get(action).label()));
+            }
+        });
+    }
+    if let (Some(_), Some(err)) = (state.capturing, &state.capture_error) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+            icons::warning(ui.painter(), rect, c.warning);
+            ui.label(RichText::new(err).size(12.0).color(c.warning));
         });
     }
     changed

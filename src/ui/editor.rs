@@ -7,9 +7,10 @@ use eframe::egui::{
 };
 
 use super::{icons, theme};
-use crate::config::{APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, TARGET_LAYOUT_AUTO, TYPE_CPS_MIN};
+use crate::config::{APP_NAME, APP_VERSION, TARGET_LAYOUT_AUTO, TYPE_CPS_MIN};
 use crate::i18n::{self, t, K};
 use crate::settings::{CustomLayout, Settings};
+use crate::shortcuts::{label as shortcut_label, HotkeyAction};
 
 const TEXT_ID: &str = "editor_text";
 const BUTTON_HEIGHT: f32 = 34.0;
@@ -33,6 +34,8 @@ pub enum UpdateView {
 pub enum Action {
     Run,
     Stop,
+    Pause,
+    Resume,
     SettingsChanged,
     CheckUpdates,
     Update,
@@ -53,6 +56,7 @@ pub struct EditorView<'a> {
     pub settings: &'a mut Settings,
     pub status: &'a str,
     pub busy: bool,
+    pub paused: bool,
     pub tone: StatusTone,
     pub update: &'a UpdateView,
 }
@@ -68,7 +72,12 @@ pub fn show(ui: &mut Ui, view: EditorView<'_>) -> Vec<Action> {
             ui.spacing_mut().item_spacing.y = 8.0;
             header(ui, view.update, view.busy, &mut actions);
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                footer(ui, view.status, (view.busy, view.tone), &mut actions);
+                footer(
+                    ui,
+                    view.status,
+                    (view.busy, view.paused, view.tone),
+                    &mut actions,
+                );
                 ui.add_space(12.0); // şerit ile alt çubuk arası 20 px (8 + 12)
                 settings_strip(ui, view.settings, &mut actions);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -249,7 +258,7 @@ fn text_area(ui: &mut Ui, text: &mut String, font_pt: f32) {
     } else {
         Stroke::new(1.0, c.border)
     };
-    Frame::NONE
+    let frame = Frame::NONE
         .fill(c.card)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(RADIUS))
@@ -279,6 +288,114 @@ fn text_area(ui: &mut Ui, text: &mut String, font_pt: f32) {
                 });
             });
         });
+    clear_or_undo(ui, text, frame.response.rect);
+}
+
+/// Temizlenen metin bu süre boyunca "Geri al" ile geri getirilebilir.
+const UNDO_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Metin varken süpürge (temizle); temizlendikten sonra kısa süre "Geri al".
+fn clear_or_undo(ui: &mut Ui, text: &mut String, area: egui::Rect) {
+    let key = Id::unique("cleared_text");
+    let now = ui.input(|i| i.time);
+    if !text.is_empty() {
+        // Yeni metin yazıldı: eski temizlenen metin artık geri getirilmez.
+        ui.data_mut(|d| d.remove::<(String, f64)>(key));
+        if clear_button(ui, area) {
+            let cleared = std::mem::take(text);
+            ui.data_mut(|d| d.insert_temp(key, (cleared, now)));
+        }
+        return;
+    }
+    let Some((cleared, at)) = ui.data(|d| d.get_temp::<(String, f64)>(key)) else {
+        return;
+    };
+    let left = UNDO_WINDOW.as_secs_f64() - (now - at);
+    if left <= 0.0 {
+        ui.data_mut(|d| d.remove::<(String, f64)>(key));
+        return;
+    }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(left));
+    if undo_button(ui, area) {
+        *text = cleared;
+        ui.data_mut(|d| d.remove::<(String, f64)>(key));
+    }
+}
+
+/// Metin alanının sağ üst köşesindeki "Geri al" düğmesi; tıklandıysa true.
+fn undo_button(ui: &mut Ui, area: egui::Rect) -> bool {
+    const HEIGHT: f32 = 22.0;
+    const INSET: f32 = 6.0;
+    const ICON: f32 = 12.0;
+    let c = theme::colors(ui.ctx());
+    let galley =
+        ui.painter()
+            .layout_no_wrap(t(K::Undo).to_owned(), theme::semibold(12.0), c.primary);
+    let width = 8.0 + ICON + 5.0 + galley.size().x + 9.0;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(area.right() - INSET - width, area.top() + INSET),
+        egui::vec2(width, HEIGHT),
+    );
+    let response = ui
+        .interact(rect, Id::unique("undo_clear"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    let radius = CornerRadius::same(6);
+    painter.rect_filled(rect, radius, if hovered { c.primary_tint } else { c.card });
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, c.primary),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = icons::square(
+        egui::pos2(rect.left() + 8.0 + ICON / 2.0, rect.center().y),
+        ICON,
+    );
+    icons::undo(painter, icon_rect, c.primary);
+    painter.galley(
+        egui::pos2(
+            icon_rect.right() + 5.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        c.primary,
+    );
+    response.clicked()
+}
+
+/// Metin alanının sağ üst köşesindeki küçük temizle düğmesi; tıklandıysa true.
+/// Metin düzenleyiciden sonra eklenir ki üstte çizilsin ve tıklamayı o alsın.
+fn clear_button(ui: &mut Ui, area: egui::Rect) -> bool {
+    const SIZE: f32 = 22.0;
+    const INSET: f32 = 6.0;
+    let c = theme::colors(ui.ctx());
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(area.right() - INSET - SIZE, area.top() + INSET),
+        egui::vec2(SIZE, SIZE),
+    );
+    let response = ui
+        .interact(rect, Id::unique("clear_text"), Sense::click())
+        .on_hover_text(t(K::ClearText))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    let radius = CornerRadius::same(6);
+    painter.rect_filled(rect, radius, if hovered { c.primary_tint } else { c.card });
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, if hovered { c.error } else { c.border }),
+        egui::StrokeKind::Inside,
+    );
+    icons::broom(
+        painter,
+        icons::square(rect.center(), 13.0),
+        if hovered { c.error } else { c.muted },
+    );
+    response.clicked()
 }
 
 /// Metin alanının altındaki ince bilgi satırı: satır ve karakter sayısı.
@@ -431,7 +548,12 @@ fn layout_combo(ui: &mut Ui, selected: &mut String, custom: &[CustomLayout]) -> 
     changed
 }
 
-fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: &mut Vec<Action>) {
+fn footer(
+    ui: &mut Ui,
+    status: &str,
+    (busy, paused, tone): (bool, bool, StatusTone),
+    actions: &mut Vec<Action>,
+) {
     let c = theme::colors(ui.ctx());
     let size = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -449,11 +571,26 @@ fn footer(ui: &mut Ui, status: &str, (busy, tone): (bool, StatusTone), actions: 
             if ui.add_enabled(!busy, run).clicked() {
                 actions.push(Action::Run);
             }
-            let stop = Button::new(format!("{} ({HOTKEY_STOP_LABEL})", t(K::StopBtn)))
-                .corner_radius(CornerRadius::same(RADIUS))
-                .min_size(egui::vec2(120.0, BUTTON_HEIGHT));
+            let stop = Button::new(format!(
+                "{} ({})",
+                t(K::StopBtn),
+                shortcut_label(HotkeyAction::Stop)
+            ))
+            .corner_radius(CornerRadius::same(RADIUS))
+            .min_size(egui::vec2(120.0, BUTTON_HEIGHT));
             if ui.add(stop).clicked() {
                 actions.push(Action::Stop);
+            }
+            let (label, action) = if paused {
+                (t(K::ResumeBtn), Action::Resume)
+            } else {
+                (t(K::PauseBtn), Action::Pause)
+            };
+            let pause = Button::new(format!("{label} ({})", shortcut_label(HotkeyAction::Pause)))
+                .corner_radius(CornerRadius::same(RADIUS))
+                .min_size(egui::vec2(120.0, BUTTON_HEIGHT));
+            if ui.add_enabled(busy, pause).clicked() {
+                actions.push(action);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());

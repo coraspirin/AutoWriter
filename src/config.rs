@@ -62,16 +62,14 @@ pub const FALLBACK_LAYOUT: (&str, &str) = ("00000409", "US");
 pub const LEGACY_LAYOUT_KEYS: &[(&str, &str, &str)] =
     &[("tr_q", "0000041F", "TR-Q"), ("us", "00000409", "US-US")];
 
-/// Tab'lar yazmadan once her zaman bu kadar bosluga cevrilir.
+/// Tab'lar bosluga cevrilirken (ayar acikken) kullanilan sekme genisligi.
 pub const TAB_WIDTH: usize = 4;
+
+/// Tab'lari yazmadan once bosluga cevir (kapaliyken Tab tusu gonderilir).
+pub const EXPAND_TABS_DEFAULT: bool = true;
 
 /// Kod editorlerinin Enter sonrasi ekledigi otomatik girintiyi temizle.
 pub const CLEAR_AUTO_INDENT_DEFAULT: bool = true;
 
 /// Ilerleme bildirimleri en az bu aralikla gonderilir.
 pub const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(50);
-
-/// Durdur icin global kisayol (F10).
-pub const HOTKEY_ID_STOP: i32 = 2;
-pub const VK_F10: u32 = 0x79;
-pub const HOTKEY_STOP_LABEL: &str = "F10";

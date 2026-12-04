@@ -89,10 +89,37 @@ texts! {
     CountdownTitle => ("Yazma başlayacak", "Typing starts in"),
     Typing => ("Yazılıyor", "Typing"),
     EstRemaining => ("Tahmini kalan", "Est. remaining"),
-    F10Stops => ("F10 durdurur", "F10 stops"),
+    Paused => ("Duraklatıldı", "Paused"),
     LayoutLoadFailed => ("Seçili klavye düzeni yüklenemedi", "The selected keyboard layout could not be loaded"),
     Cancelled => ("İşlem durduruldu.", "Stopped."),
-    FocusLost => ("Odak değişti, yazma durduruldu.", "Focus changed, typing stopped."),
+    PausedByRequest => ("Duraklatıldı.", "Paused."),
+    PausedByInput => ("Klavye/fare kullanıldı, duraklatıldı.", "Keyboard/mouse used, paused."),
+    PausedByFocus => ("Odak değişti, duraklatıldı.", "Focus changed, paused."),
+    ClipboardEmpty => ("Panoda yazılacak metin yok.", "There is no text on the clipboard."),
+    Undo => ("Geri al", "Undo"),
+    // Tepsi
+    TrayShow => ("Göster", "Show"),
+    TrayClipboard => ("Panodan yaz", "Type clipboard"),
+    TrayQuit => ("Çıkış", "Quit"),
+    // Kısayollar (Ayarlar)
+    SecShortcuts => ("KISAYOLLAR", "SHORTCUTS"),
+    ShortcutStop => ("Durdur:", "Stop:"),
+    ShortcutPause => ("Duraklat / devam:", "Pause / resume:"),
+    ShortcutClipboard => ("Panodan yaz:", "Type clipboard:"),
+    PressKey => ("Tuşa basın… (Esc iptal)", "Press a key… (Esc cancels)"),
+    ShortcutTip => (
+        "Değiştirmek için tıklayın. F1–F24 tek başına; harf, rakam ve Insert/Home/End/PageUp/PageDown Ctrl veya Alt ile birlikte kullanılabilir.",
+        "Click to change. F1–F24 work alone; letters, digits and Insert/Home/End/PageUp/PageDown need Ctrl or Alt."
+    ),
+    ShortcutNeedsMod => ("Bu tuş Ctrl veya Alt ile birlikte kullanılmalı.", "This key needs Ctrl or Alt."),
+    ResetShortcuts => ("Varsayılanlar", "Defaults"),
+    CloseLabel => ("Kapatınca:", "On close:"),
+    CloseQuit => ("Çık", "Quit"),
+    CloseTray => ("Tepsiye küçült", "Minimize to tray"),
+    CloseTooltip => (
+        "Tepsiye küçült: pencereyi kapatınca uygulama sistem tepsisinde çalışmaya devam eder; kısayollar çalışır. Tepsi simgesine tıklayınca pencere açılır, sağ tık menüsünden çıkılır.",
+        "Minimize to tray: closing the window keeps the app running in the system tray, so shortcuts keep working. Click the tray icon to open the window; quit from its right-click menu."
+    ),
     Done => ("Yazma işlemi tamamlandı", "Typing finished"),
     // Ayarlar paneli
     Settings => ("Ayarlar", "Settings"),
@@ -117,6 +144,13 @@ texts! {
     ModeLabel => ("Mod:", "Mode:"),
     PaletteLabel => ("Renk:", "Color:"),
     FontLabel => ("Yazı boyutu:", "Text size:"),
+    TabsLabel => ("Tab → boşluk:", "Tab → spaces:"),
+    TabsOn => ("Açık", "On"),
+    TabsOff => ("Kapalı", "Off"),
+    TabsTooltip => (
+        "Açık: metindeki Tab'lar 4 sütunluk hizaya göre boşluğa çevrilir; hedef editörün Tab ayarından bağımsız olarak görünüm korunur.\nKapalı: Tab tuşu gönderilir; girintiyi hedef editör belirler.",
+        "On: tabs in the text are converted to spaces using 4-column stops, so the layout is kept regardless of the target editor's tab settings.\nOff: the Tab key is sent; the target editor decides the indent."
+    ),
     ModeLight => ("Açık", "Light"),
     ModeDark => ("Koyu", "Dark"),
     ModeSystem => ("Sistem", "System"),
@@ -164,6 +198,9 @@ texts! {
     UpdateBtn => ("Güncelle", "Update"),
     Run => ("Çalıştır", "Run"),
     StopBtn => ("Durdur", "Stop"),
+    PauseBtn => ("Duraklat", "Pause"),
+    ResumeBtn => ("Devam", "Resume"),
+    ClearText => ("Metni temizle", "Clear text"),
     Placeholder => (
         "Yazdırılacak metni buraya girin. Satırlar ve özel karakterler korunur.",
         "Enter the text to type here. Lines and special characters are preserved."
@@ -180,7 +217,6 @@ texts! {
     Ready => ("Hazır", "Ready"),
     CountdownStatus => ("Geri sayım", "Countdown"),
     UnitSec => ("sn", "s"),
-    StopLower => ("durdur", "stop"),
     Stopping => ("Durduruluyor...", "Stopping..."),
     Closing => ("Kapatılıyor...", "Closing..."),
     AlreadyRunning => ("Bir yazma işlemi zaten devam ediyor.", "A typing job is already running."),
@@ -253,6 +289,35 @@ pub fn percent(p: u64) -> String {
     match lang() {
         Lang::Tr => format!("%{p}"),
         Lang::En => format!("{p}%"),
+    }
+}
+
+/// Duraklatılmış durum satırının sonu: "Devam için F9." / "Press F9 to resume."
+pub fn resume_hint(label: &str) -> String {
+    match lang() {
+        Lang::Tr => format!("Devam için {label}."),
+        Lang::En => format!("Press {label} to resume."),
+    }
+}
+
+/// Kısayol ipucu: "F9 duraklat · F10 durdur" / duraklatılmışken "F9 devam · …".
+pub fn keys_hint(paused: bool, pause: &str, stop: &str) -> String {
+    match (lang(), paused) {
+        (Lang::Tr, false) => format!("{pause} duraklat · {stop} durdur"),
+        (Lang::Tr, true) => format!("{pause} devam · {stop} durdur"),
+        (Lang::En, false) => format!("{pause} pause · {stop} stop"),
+        (Lang::En, true) => format!("{pause} resume · {stop} stop"),
+    }
+}
+
+/// Kısayol başka eylemde kullanılıyor uyarısı.
+pub fn shortcut_taken(action: &str) -> String {
+    match lang() {
+        Lang::Tr => format!(
+            "Bu kısayol zaten kullanılıyor: {}",
+            action.trim_end_matches(':')
+        ),
+        Lang::En => format!("Already used by: {}", action.trim_end_matches(':')),
     }
 }
 

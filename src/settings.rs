@@ -5,12 +5,16 @@ use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
 use crate::config::{
-    CLEAR_AUTO_INDENT_DEFAULT, FALLBACK_LAYOUT, LEGACY_LAYOUT_KEYS, SAFE_PROFILE,
-    TARGET_LAYOUT_AUTO, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
+    CLEAR_AUTO_INDENT_DEFAULT, EXPAND_TABS_DEFAULT, FALLBACK_LAYOUT, LEGACY_LAYOUT_KEYS,
+    SAFE_PROFILE, TARGET_LAYOUT_AUTO, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
 };
 use crate::i18n::{system_lang, Lang};
+use crate::shortcuts::{HotkeyAction, Shortcut, Shortcuts};
 
 pub const SETTINGS_PATH: &str = r"Software\Coraspirin\AutoWriter";
+
+/// Kısayolların kayıt defteri adları (`HotkeyAction::index` sırasıyla).
+const HOTKEY_KEYS: [&str; 3] = ["hotkey_stop", "hotkey_pause", "hotkey_clipboard"];
 
 /// Eski surumlerden kalan, artik kullanilmayan anahtarlar.
 const OBSOLETE_KEYS: [&str; 3] = ["mode", "expand_tabs", "tab_width"];
@@ -88,6 +92,8 @@ pub struct CustomLayout {
 pub struct Settings {
     pub cps: u32,
     pub clear_auto_indent: bool,
+    /// Tab'lar boşluğa çevrilsin mi.
+    pub expand_tabs: bool,
     pub target_layout: String,
     pub theme_mode: ThemeMode,
     pub palette: PaletteId,
@@ -95,6 +101,9 @@ pub struct Settings {
     pub speed_limit: SpeedLimit,
     pub language: Lang,
     pub custom_layouts: Vec<CustomLayout>,
+    pub shortcuts: Shortcuts,
+    /// Pencere kapatılınca uygulama tepside çalışmaya devam etsin mi.
+    pub close_to_tray: bool,
 }
 
 impl Default for Settings {
@@ -102,6 +111,7 @@ impl Default for Settings {
         Self {
             cps: SAFE_PROFILE.cps_default,
             clear_auto_indent: CLEAR_AUTO_INDENT_DEFAULT,
+            expand_tabs: EXPAND_TABS_DEFAULT,
             target_layout: TARGET_LAYOUT_DEFAULT.to_string(),
             theme_mode: ThemeMode::Light,
             palette: PaletteId::Coral,
@@ -109,6 +119,8 @@ impl Default for Settings {
             speed_limit: SpeedLimit::Safe,
             language: system_lang(),
             custom_layouts: default_layouts(),
+            shortcuts: Shortcuts::default(),
+            close_to_tray: false,
         }
     }
 }
@@ -183,6 +195,21 @@ fn read_bool(key: &RegKey, name: &str) -> Option<bool> {
 fn read_enum<T>(key: &RegKey, name: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
     let text: String = key.get_value(name).ok()?;
     parse(text.trim())
+}
+
+/// Kısayollar; bozuk olan varsayılana düşer. Sonuç çakışıyorsa hepsi varsayılan.
+fn read_shortcuts(key: &RegKey) -> Shortcuts {
+    let mut out = Shortcuts::default();
+    for (a, name) in HotkeyAction::ALL.into_iter().zip(HOTKEY_KEYS) {
+        if let Some(sc) = read_enum(key, name, Shortcut::parse) {
+            out.set(a, sc);
+        }
+    }
+    if out.is_valid() {
+        out
+    } else {
+        Shortcuts::default()
+    }
 }
 
 /// "KLID=Ad;KLID=Ad" -> liste; bozuk girdiler (8 onaltilik hane olmayan KLID, bos ad) atlanir.
@@ -266,6 +293,13 @@ pub fn load_from(path: &str) -> Settings {
     if let Some(b) = read_bool(&key, "clear_auto_indent") {
         s.clear_auto_indent = b;
     }
+    if let Some(b) = read_bool(&key, "tabs_to_spaces") {
+        s.expand_tabs = b;
+    }
+    if let Some(b) = read_bool(&key, "close_to_tray") {
+        s.close_to_tray = b;
+    }
+    s.shortcuts = read_shortcuts(&key);
     if let Some(l) = read_layout(&key, &mut s.custom_layouts) {
         s.target_layout = l;
     }
@@ -282,6 +316,10 @@ pub fn save_to(path: &str, s: &Settings) {
         "clear_auto_indent",
         &if s.clear_auto_indent { "true" } else { "false" },
     );
+    let _ = key.set_value(
+        "tabs_to_spaces",
+        &if s.expand_tabs { "true" } else { "false" },
+    );
     let _ = key.set_value("target_layout", &s.target_layout);
     let _ = key.set_value("theme_mode", &s.theme_mode.key());
     let _ = key.set_value("palette", &s.palette.key());
@@ -289,6 +327,13 @@ pub fn save_to(path: &str, s: &Settings) {
     let _ = key.set_value("speed_limit", &s.speed_limit.key());
     let _ = key.set_value("language", &s.language.key());
     let _ = key.set_value("custom_layouts", &format_custom_layouts(&s.custom_layouts));
+    let _ = key.set_value(
+        "close_to_tray",
+        &if s.close_to_tray { "true" } else { "false" },
+    );
+    for (a, name) in HotkeyAction::ALL.into_iter().zip(HOTKEY_KEYS) {
+        let _ = key.set_value(name, &s.shortcuts.get(a).label());
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +373,7 @@ mod tests {
         Settings {
             cps: 25,
             clear_auto_indent: true,
+            expand_tabs: true,
             target_layout: "auto".into(),
             theme_mode: ThemeMode::Light,
             palette: PaletteId::Coral,
@@ -335,6 +381,8 @@ mod tests {
             speed_limit: SpeedLimit::Safe,
             language: crate::i18n::system_lang(),
             custom_layouts: default_layouts(),
+            shortcuts: Shortcuts::default(),
+            close_to_tray: false,
         }
     }
 
@@ -404,6 +452,53 @@ mod tests {
         assert_eq!(k.get_value::<String, _>("cps").unwrap(), "12");
         assert_eq!(
             k.get_value::<String, _>("clear_auto_indent").unwrap(),
+            "false"
+        );
+    }
+
+    #[test]
+    fn shortcuts_and_tray_round_trip() {
+        let _g = setup();
+        let mut sc = Shortcuts::default();
+        sc.set(HotkeyAction::Pause, Shortcut::parse("Ctrl+Alt+P").unwrap());
+        let s = Settings {
+            shortcuts: sc,
+            close_to_tray: true,
+            ..defaults()
+        };
+        save_to(TEST_PATH, &s);
+        assert_eq!(load_from(TEST_PATH), s);
+        assert_eq!(
+            test_key().get_value::<String, _>("hotkey_pause").unwrap(),
+            "Ctrl+Alt+P"
+        );
+    }
+
+    #[test]
+    fn bad_or_conflicting_shortcuts_fall_back() {
+        let _g = setup();
+        let k = test_key();
+        k.set_value("hotkey_stop", &"nonsense").unwrap();
+        k.set_value("hotkey_pause", &"F11").unwrap();
+        let s = load_from(TEST_PATH);
+        assert_eq!(s.shortcuts.get(HotkeyAction::Stop).label(), "F10");
+        assert_eq!(s.shortcuts.get(HotkeyAction::Pause).label(), "F11");
+        // Durdur ve duraklat aynı tuş: hepsi varsayılana döner.
+        k.set_value("hotkey_stop", &"F11").unwrap();
+        assert_eq!(load_from(TEST_PATH).shortcuts, Shortcuts::default());
+    }
+
+    #[test]
+    fn expand_tabs_round_trips() {
+        let _g = setup();
+        let s = Settings {
+            expand_tabs: false,
+            ..defaults()
+        };
+        save_to(TEST_PATH, &s);
+        assert_eq!(load_from(TEST_PATH), s);
+        assert_eq!(
+            test_key().get_value::<String, _>("tabs_to_spaces").unwrap(),
             "false"
         );
     }

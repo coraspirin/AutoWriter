@@ -118,6 +118,43 @@ pub fn warning(painter: &Painter, rect: Rect, color: Color32) {
     painter.circle_filled(p(0.5, 0.76), st.width * 0.7, color);
 }
 
+/// Temizle: süpürge (çapraz sap, bağ ve sol alta açılan çalı kısmı).
+pub fn broom(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    let st = stroke(rect, color);
+    // Sap: sağ üstten bağa.
+    painter.line_segment([p(0.90, 0.10), p(0.55, 0.45)], st);
+    // Çalı kısmı: bağdan sol alta genişleyen yamuk.
+    painter.add(Shape::closed_line(
+        vec![p(0.44, 0.38), p(0.62, 0.56), p(0.42, 0.92), p(0.08, 0.58)],
+        st,
+    ));
+    // Bağ (çalının üstündeki şerit).
+    painter.line_segment([p(0.36, 0.50), p(0.50, 0.64)], st);
+    // Çalı telleri.
+    painter.line_segment([p(0.37, 0.62), p(0.25, 0.80)], st);
+    painter.line_segment([p(0.30, 0.56), p(0.16, 0.70)], st);
+}
+
+/// Geri al: sola dönen kıvrık ok.
+pub fn undo(painter: &Painter, rect: Rect, color: Color32) {
+    let p = |x: f32, y: f32| rect.min + vec2(rect.width() * x, rect.height() * y);
+    let st = stroke(rect, color);
+    // Sağ alttan yukarı çıkıp sola kıvrılan gövde (çeyrek daireye yakın).
+    let center = p(0.55, 0.62);
+    let r = rect.width() * 0.32;
+    let mut pts = vec![p(0.87, 0.92)];
+    for i in 0..=8 {
+        let a = std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
+        pts.push(center + vec2(r * a.cos(), -r * a.sin()));
+    }
+    pts.push(p(0.18, 0.30));
+    painter.add(Shape::line(pts, st));
+    // Ok ucu.
+    painter.line_segment([p(0.18, 0.30), p(0.36, 0.12)], st);
+    painter.line_segment([p(0.18, 0.30), p(0.36, 0.48)], st);
+}
+
 /// Verilen merkezde `size` kenarlı kare.
 pub fn square(center: Pos2, size: f32) -> Rect {
     Rect::from_center_size(center, vec2(size, size))

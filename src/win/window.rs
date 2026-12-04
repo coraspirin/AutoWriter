@@ -5,8 +5,9 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindow, SetForegroundWindow,
-    SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE,
+    FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowRect, IsIconic, IsWindow,
+    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, SM_CXSMICON, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_RESTORE, SW_SHOW,
 };
 
 fn hwnd(h: isize) -> HWND {
@@ -24,11 +25,15 @@ pub fn is_window(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
 }
 
-/// Simge durumundaki pencereyi geri yükler ve ön plana getirmeyi dener.
+/// Simge durumundaki ya da tepsiye gizlenmiş pencereyi geri yükler ve ön plana
+/// getirmeyi dener.
 pub fn restore(h: isize) -> bool {
     let w = hwnd(h);
     // SAFETY: geçersiz tutamaçta çağrılar başarısız olur, tanımsız davranış yok.
     unsafe {
+        if !IsWindowVisible(w).as_bool() {
+            let _ = ShowWindow(w, SW_SHOW);
+        }
         if IsIconic(w).as_bool() {
             let _ = ShowWindow(w, SW_RESTORE);
         }
@@ -81,6 +86,13 @@ pub fn fit_height_to_work_area(h: isize) {
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
+}
+
+/// Tepsi simgesi gibi küçük simgelerin piksel boyutu (DPI'ya göre).
+pub fn small_icon_size() -> u32 {
+    // SAFETY: argümansız sorgu.
+    let px = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    u32::try_from(px).ok().filter(|&p| p > 0).unwrap_or(16)
 }
 
 /// Tam başlığa göre pencere bulur; bulunamazsa 0.

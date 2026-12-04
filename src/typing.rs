@@ -1,7 +1,7 @@
 //! Yazma motoru: mutlak zaman çizelgesi, girinti temizleme, ölü tuş, iptal/odak denetimi.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -78,9 +78,45 @@ pub struct TypingOptions {
     pub profile: TypingProfile,
 }
 
+/// Yazmanın neden duraklatıldığı.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    /// F9 ya da arayüzdeki düğme.
+    Request,
+    /// Kullanıcı yazma sırasında gerçek klavye/fare girdisi verdi.
+    UserInput,
+    /// Hedef pencere odağı kaybetti.
+    FocusLost,
+}
+
+impl PauseReason {
+    /// Paylaşılan duraklatma bayrağındaki değer; 0 = duraklatma isteği yok.
+    pub const fn code(self) -> u8 {
+        match self {
+            PauseReason::Request => 1,
+            PauseReason::UserInput => 2,
+            PauseReason::FocusLost => 3,
+        }
+    }
+
+    pub fn from_code(c: u8) -> Option<Self> {
+        match c {
+            1 => Some(PauseReason::Request),
+            2 => Some(PauseReason::UserInput),
+            3 => Some(PauseReason::FocusLost),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypingError {
     Cancelled(String),
+    /// `done`: bu çalıştırmada eksiksiz gönderilen karakter sayısı.
+    Paused {
+        done: usize,
+        reason: PauseReason,
+    },
     Failed(String),
 }
 
@@ -102,6 +138,8 @@ pub enum TypingEvent {
         message: String,
         cancelled: bool,
     },
+    /// Yazma duraklatıldı; iş parçacığı bitti. `done` bu çalıştırmaya göredir.
+    Paused { done: usize, reason: PauseReason },
 }
 
 /// Tahmini kalan süre tablosu: `type_loop` çizelgesini taklit eder.
@@ -171,14 +209,28 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), TypingError> {
     }
 }
 
-fn wait_until(deadline: Instant, cancel: &AtomicBool) -> Result<(), TypingError> {
+/// İptal önceliklidir; ardından bekleyen duraklatma isteği.
+fn check_interrupt(cancel: &AtomicBool, pause: &AtomicU8, done: usize) -> Result<(), TypingError> {
+    check_cancel(cancel)?;
+    match PauseReason::from_code(pause.load(Ordering::Relaxed)) {
+        Some(reason) => Err(TypingError::Paused { done, reason }),
+        None => Ok(()),
+    }
+}
+
+fn wait_until(
+    deadline: Instant,
+    cancel: &AtomicBool,
+    pause: &AtomicU8,
+    done: usize,
+) -> Result<(), TypingError> {
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Ok(());
         }
         if remaining > Duration::from_micros(1500) {
-            check_cancel(cancel)?;
+            check_interrupt(cancel, pause, done)?;
             std::thread::sleep((remaining - Duration::from_millis(1)).min(CANCEL_POLL));
             continue;
         }
@@ -226,12 +278,14 @@ fn send_char(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn type_loop(
     out: &mut dyn KeyOutput,
     text: &str,
     dead_keys: &HashSet<char>,
     opts: &TypingOptions,
     cancel: &AtomicBool,
+    pause: &AtomicU8,
     focus_ok: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), TypingError> {
@@ -244,16 +298,19 @@ fn type_loop(
 
     for (i, ch) in text.chars().enumerate() {
         let index = i + 1;
-        check_cancel(cancel)?;
+        check_interrupt(cancel, pause, i)?;
         if !focus_ok() {
-            return Err(TypingError::Cancelled(t(K::FocusLost).to_string()));
+            return Err(TypingError::Paused {
+                done: i,
+                reason: PauseReason::FocusLost,
+            });
         }
         if ch == '\n' && prev.is_some_and(|p| !p.is_whitespace()) {
             // Kelimeyi bitiren Enter: son harf editörde işlenmeden Enter gelirse
             // (Notepad'in yazım denetimi meşgulken) harf yeni satıra kayabiliyor.
             next_send += opts.profile.word_break_extra;
         }
-        wait_until(next_send, cancel)?;
+        wait_until(next_send, cancel, pause, i)?;
 
         let mut extra = send_char(out, ch, dead_keys, opts)?;
         if burst != 0 && index % burst == 0 {
@@ -277,16 +334,20 @@ fn type_loop(
 }
 
 /// Metni yazar. Hata/iptal dahil her çıkışta `release_injected` bir kez çağrılır.
+#[allow(clippy::too_many_arguments)]
 pub fn type_text(
     out: &mut dyn KeyOutput,
     text: &str,
     dead_keys: &HashSet<char>,
     opts: &TypingOptions,
     cancel: &AtomicBool,
+    pause: &AtomicU8,
     focus_ok: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), TypingError> {
-    let result = type_loop(out, text, dead_keys, opts, cancel, focus_ok, progress);
+    let result = type_loop(
+        out, text, dead_keys, opts, cancel, pause, focus_ok, progress,
+    );
     out.release_injected();
     result
 }
@@ -301,10 +362,10 @@ impl Drop for ReleaseGuard {
     }
 }
 
-fn wait_for_modifier_release(cancel: &AtomicBool) -> Result<(), TypingError> {
+fn wait_for_modifier_release(cancel: &AtomicBool, pause: &AtomicU8) -> Result<(), TypingError> {
     let deadline = Instant::now() + MODIFIER_RELEASE_TIMEOUT;
     while !held_modifiers().is_empty() {
-        check_cancel(cancel)?;
+        check_interrupt(cancel, pause, 0)?;
         if Instant::now() >= deadline {
             break;
         }
@@ -319,6 +380,7 @@ fn run_inner(
     layout_klid: Option<&str>,
     opts: &TypingOptions,
     cancel: &AtomicBool,
+    pause: &AtomicU8,
     focus_ok: &dyn Fn() -> bool,
     tx: &Sender<TypingEvent>,
 ) -> Result<(), TypingError> {
@@ -328,7 +390,7 @@ fn run_inner(
         TypingError::Failed(crate::i18n::t(crate::i18n::K::LayoutLoadFailed).to_string())
     })?;
     let dead_keys = detect_dead_keys(text.chars(), layout.hkl);
-    wait_for_modifier_release(cancel)?;
+    wait_for_modifier_release(cancel, pause)?;
     let mut out = Win32Output { layout };
     let table = remaining_table(
         text,
@@ -351,6 +413,7 @@ fn run_inner(
         &dead_keys,
         opts,
         cancel,
+        pause,
         focus_ok,
         &mut progress,
     )
@@ -362,6 +425,7 @@ pub fn run_typing(
     layout_klid: Option<String>,
     opts: TypingOptions,
     cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicU8>,
     focus_ok: Arc<dyn Fn() -> bool + Send + Sync>,
     tx: Sender<TypingEvent>,
 ) {
@@ -378,6 +442,7 @@ pub fn run_typing(
             layout_klid.as_deref(),
             &opts,
             &cancel,
+            &pause,
             focus_ok.as_ref(),
             &tx,
         )
@@ -388,6 +453,7 @@ pub fn run_typing(
             message: t(K::Done).to_string(),
             cancelled: false,
         },
+        Err(TypingError::Paused { done, reason }) => TypingEvent::Paused { done, reason },
         Err(TypingError::Cancelled(message)) => TypingEvent::Finished {
             ok: false,
             message,
@@ -424,6 +490,7 @@ mod tests {
         releases: usize,
         missing: HashSet<char>,
         cancel_after: Option<(usize, &'a AtomicBool)>,
+        pause_after: Option<(usize, &'a AtomicU8)>,
     }
 
     impl Recorder<'_> {
@@ -433,6 +500,7 @@ mod tests {
                 releases: 0,
                 missing: HashSet::new(),
                 cancel_after: None,
+                pause_after: None,
             }
         }
         fn chars_sent(&self) -> usize {
@@ -459,6 +527,11 @@ mod tests {
             if let Some((n, flag)) = self.cancel_after {
                 if self.chars_sent() == n {
                     flag.store(true, Ordering::Relaxed);
+                }
+            }
+            if let Some((n, flag)) = self.pause_after {
+                if self.chars_sent() == n {
+                    flag.store(PauseReason::UserInput.code(), Ordering::Relaxed);
                 }
             }
             Ok(true)
@@ -498,7 +571,8 @@ mod tests {
     ) -> (Result<(), TypingError>, Progress) {
         let prog = RefCell::new(vec![]);
         let dead: HashSet<char> = dead.iter().copied().collect();
-        let r = type_text(rec, text, &dead, o, cancel, focus, &mut |a, b| {
+        let never = AtomicU8::new(0);
+        let r = type_text(rec, text, &dead, o, cancel, &never, focus, &mut |a, b| {
             prog.borrow_mut().push((a, b))
         });
         (r, prog.into_inner())
@@ -575,21 +649,100 @@ mod tests {
     }
 
     #[test]
-    fn focus_lost_cancels_before_any_char() {
-        let _g = crate::i18n::tests::LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+    fn focus_lost_pauses_before_any_char() {
         let mut r = Recorder::new();
         let c = AtomicBool::new(false);
         let (res, _) = run(&mut r, "abc", &[], &opts(true), &c, &|| false);
         assert_eq!(
             res,
-            Err(TypingError::Cancelled(
-                "Odak değişti, yazma durduruldu.".into()
-            ))
+            Err(TypingError::Paused {
+                done: 0,
+                reason: PauseReason::FocusLost
+            })
         );
         assert_eq!(r.chars_sent(), 0);
         assert_eq!(r.releases, 1);
+    }
+
+    #[test]
+    fn focus_lost_mid_text_reports_chars_done() {
+        let mut r = Recorder::new();
+        let c = AtomicBool::new(false);
+        let calls = std::cell::Cell::new(0);
+        let focus = || {
+            calls.set(calls.get() + 1);
+            calls.get() <= 3
+        };
+        let (res, _) = run(&mut r, "abcdef", &[], &opts(true), &c, &focus);
+        assert_eq!(
+            res,
+            Err(TypingError::Paused {
+                done: 3,
+                reason: PauseReason::FocusLost
+            })
+        );
+        assert_eq!(r.log, [Ev::Char('a'), Ev::Char('b'), Ev::Char('c')]);
+    }
+
+    #[test]
+    fn pause_request_mid_text_reports_chars_done() {
+        let c = AtomicBool::new(false);
+        let p = AtomicU8::new(0);
+        let mut r = Recorder::new();
+        r.pause_after = Some((2, &p));
+        let res = type_text(
+            &mut r,
+            "abcd",
+            &HashSet::new(),
+            &opts(true),
+            &c,
+            &p,
+            &|| true,
+            &mut |_, _| {},
+        );
+        assert_eq!(
+            res,
+            Err(TypingError::Paused {
+                done: 2,
+                reason: PauseReason::UserInput
+            })
+        );
+        assert_eq!(r.chars_sent(), 2);
+        assert_eq!(r.releases, 1);
+    }
+
+    #[test]
+    fn cancel_wins_over_pause() {
+        let _g = crate::i18n::tests::LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::i18n::set_lang(crate::i18n::Lang::Tr);
+        let c = AtomicBool::new(true);
+        let p = AtomicU8::new(PauseReason::Request.code());
+        let mut r = Recorder::new();
+        let res = type_text(
+            &mut r,
+            "ab",
+            &HashSet::new(),
+            &opts(true),
+            &c,
+            &p,
+            &|| true,
+            &mut |_, _| {},
+        );
+        assert_eq!(res, Err(TypingError::Cancelled("İşlem durduruldu.".into())));
+    }
+
+    #[test]
+    fn pause_reason_codes_round_trip() {
+        for r in [
+            PauseReason::Request,
+            PauseReason::UserInput,
+            PauseReason::FocusLost,
+        ] {
+            assert_eq!(PauseReason::from_code(r.code()), Some(r));
+        }
+        assert_eq!(PauseReason::from_code(0), None);
     }
 
     #[test]
@@ -720,6 +873,7 @@ mod tests {
             Some("DEADBEEF".to_string()),
             opts(true),
             Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU8::new(0)),
             Arc::new(|| true),
             tx,
         );

@@ -7,6 +7,7 @@ mod focus;
 mod hotkey;
 mod i18n;
 mod settings;
+mod shortcuts;
 mod text;
 mod typing;
 mod ui;

@@ -39,10 +39,9 @@ const TITLE_PT: i32 = 11;
 const CORNER_MARGIN: i32 = 28;
 const NUMBER_PT: i32 = 32;
 /// İlerleme kartı (mantıksal boyutlar).
-// 300: tipik ipuçları ("Tahmini kalan: ~12 dk 4 sn · F10 durdurur") tek satıra sığar;
-// bir saati aşan metinlerde "~123 dk 4 sn" gibi uzar, bu yüzden genişlik pay bırakılarak seçildi.
+// Kalan süre ve kısayol ipucu ayrı satırlarda; 300 px her ikisine de pay bırakır.
 const PROGRESS_WIDTH: i32 = 300;
-const PROGRESS_HEIGHT: i32 = 136;
+const PROGRESS_HEIGHT: i32 = 158;
 const COUNT_PT: i32 = 18;
 const HINT_PT: i32 = 9;
 const BAR_MARGIN_X: i32 = 26;
@@ -82,6 +81,7 @@ enum Content {
         done: usize,
         total: usize,
         remaining: Duration,
+        paused: bool,
     },
 }
 
@@ -158,13 +158,15 @@ impl Overlay {
         self.present(CARD_WIDTH, CARD_HEIGHT, true);
     }
 
-    /// Yazma ilerlemesini gösterir. İlk çağrıda kart köşeye yerleşir;
-    /// sonrakiler yalnızca yeniden çizer (imleç taşınsa da kart yerinde kalır).
-    pub fn show_progress(&self, done: usize, total: usize, remaining: Duration) {
+    /// Yazma ilerlemesini (ya da duraklatılmış hâlini) gösterir. İlk çağrıda kart
+    /// köşeye yerleşir; sonrakiler yalnızca yeniden çizer (imleç taşınsa da kart
+    /// yerinde kalır).
+    pub fn show_progress(&self, done: usize, total: usize, remaining: Duration, paused: bool) {
         let c = Content::Progress {
             done,
             total,
             remaining,
+            paused,
         };
         let placed = matches!(content(), Content::Progress { .. }) && self.visible();
         if placed && content() == c {
@@ -335,7 +337,8 @@ unsafe fn paint(hwnd: HWND) {
             done,
             total,
             remaining,
-        } => paint_progress(hdc, &client, done, total, remaining),
+            paused,
+        } => paint_progress(hdc, &client, done, total, remaining, paused),
     }
 
     let _ = EndPaint(hwnd, &ps);
@@ -378,13 +381,21 @@ unsafe fn paint_countdown(hdc: HDC, client: &RECT, n: u32) {
     );
 }
 
-unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, remaining: Duration) {
+unsafe fn paint_progress(
+    hdc: HDC,
+    client: &RECT,
+    done: usize,
+    total: usize,
+    remaining: Duration,
+    paused: bool,
+) {
     let scale = |v: i32| v * dpi(Some(hdc)) / 96;
     let percent = (done * 100).checked_div(total).unwrap_or(0);
     let mut title = row(client, scale(18), scale(22));
+    let state = if paused { t(K::Paused) } else { t(K::Typing) };
     draw_text(
         hdc,
-        &format!("{} · %{percent}", t(K::Typing)),
+        &format!("{state} · %{percent}"),
         TITLE_PT,
         FW_SEMIBOLD.0,
         TITLE_COLOR,
@@ -405,7 +416,9 @@ unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, rem
     rounded_bar(hdc, left, right, top, height, BAR_TRACK);
     if done > 0 && total > 0 {
         let width = ((right - left) as f64 * done.min(total) as f64 / total as f64) as i32;
-        rounded_bar(hdc, left, left + width.max(height), top, height, accent());
+        // Duraklatılmışken dolgu gri: kart "beklemede" olduğunu renkle de söyler.
+        let fill = if paused { HINT_COLOR } else { accent() };
+        rounded_bar(hdc, left, left + width.max(height), top, height, fill);
     }
 
     let mut hint = row(client, scale(98), scale(20));
@@ -416,6 +429,15 @@ unsafe fn paint_progress(hdc: HDC, client: &RECT, done: usize, total: usize, rem
         FW_SEMIBOLD.0,
         HINT_COLOR,
         &mut hint,
+    );
+    let mut keys = row(client, scale(118), scale(20));
+    draw_text(
+        hdc,
+        &keys_text(paused),
+        HINT_PT,
+        FW_SEMIBOLD.0,
+        if paused { accent() } else { HINT_COLOR },
+        &mut keys,
     );
 }
 
@@ -444,13 +466,18 @@ fn group_thousands(n: usize) -> String {
     out
 }
 
-/// "Tahmini kalan: ~45 sn · F10 durdurur" (geçerli dilde).
+/// "Tahmini kalan: ~45 sn" (geçerli dilde).
 fn hint_text(secs: u64) -> String {
-    format!(
-        "{}: {} · {}",
-        t(K::EstRemaining),
-        remaining(secs),
-        t(K::F10Stops)
+    format!("{}: {}", t(K::EstRemaining), remaining(secs))
+}
+
+/// Kısayol ipucu: yazarken "F9 duraklat · F10 durdur", duraklatılmışken "F9 devam · …".
+fn keys_text(paused: bool) -> String {
+    use crate::shortcuts::{label, HotkeyAction};
+    crate::i18n::keys_hint(
+        paused,
+        &label(HotkeyAction::Pause),
+        &label(HotkeyAction::Stop),
     )
 }
 
@@ -488,10 +515,12 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         set_lang(Lang::Tr);
-        assert_eq!(hint_text(45), "Tahmini kalan: ~45 sn · F10 durdurur");
-        assert_eq!(hint_text(556), "Tahmini kalan: ~9 dk 16 sn · F10 durdurur");
+        assert_eq!(hint_text(45), "Tahmini kalan: ~45 sn");
+        assert_eq!(hint_text(556), "Tahmini kalan: ~9 dk 16 sn");
+        assert_eq!(keys_text(false), "F9 duraklat · F10 durdur");
+        assert_eq!(keys_text(true), "F9 devam · F10 durdur");
         set_lang(Lang::En);
-        assert_eq!(hint_text(45), "Est. remaining: ~45 s · F10 stops");
+        assert_eq!(hint_text(45), "Est. remaining: ~45 s");
         set_lang(Lang::Tr);
     }
 

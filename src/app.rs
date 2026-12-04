@@ -1,8 +1,8 @@
-//! Uygulama: akışı, ayarları, odak takibini, F10 kısayolunu, geri sayım kartını,
+//! Uygulama: akışı, ayarları, odak takibini, F9/F10 kısayollarını, geri sayım kartını,
 //! yazma ve güncelleme iş parçacıklarını egui arayüzüne bağlar.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,30 +18,39 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{
-    APP_NAME, APP_VERSION, HOTKEY_STOP_LABEL, SAFE_PROFILE, UPDATE_CHECK_DELAY,
-    UPDATE_CHECK_INTERVAL, WINDOW_TITLE,
+    APP_NAME, APP_VERSION, SAFE_PROFILE, UPDATE_CHECK_DELAY, UPDATE_CHECK_INTERVAL, WINDOW_TITLE,
 };
 use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
-use crate::hotkey::{spawn_stop_hotkey, HotkeyHandle};
+use crate::hotkey::{spawn_hotkeys, HotkeyEvent, HotkeyHandle};
 use crate::i18n;
 use crate::settings::{self, PaletteId, Settings, SETTINGS_PATH};
-use crate::typing::{run_typing, TypingEvent, TypingOptions};
+use crate::shortcuts::{self, HotkeyAction};
+use crate::typing::{run_typing, PauseReason, TypingEvent, TypingOptions};
 use crate::ui::editor::{self, Action, EditorView, StatusTone, UpdateView};
 use crate::ui::overlay::Overlay;
 use crate::ui::settings_panel::{self, PanelState};
 use crate::ui::theme;
 use crate::ui::{about, app_icon};
 use crate::updater::{self, ReleaseInfo};
-use crate::win::window;
+use crate::win::tray::{self, Tray, TrayEvent, TrayIcon, TrayTexts};
+use crate::win::{clipboard, window};
 
 const TICK: Duration = Duration::from_secs(1);
 const TYPING_POLL: Duration = Duration::from_millis(100);
 const RELEASE_NOTES_MAX_CHARS: usize = 800;
+/// Kullanıcı girdisiyle duraklamadan hemen sonra gelen duraklat/devam kısayolu
+/// yok sayılır: değiştiricili bir kısayolun (ör. Ctrl+P) Ctrl'si yazmayı zaten
+/// duraklatmıştır; P aynı basışın parçasıdır, devam isteği değildir.
+const RESUME_DEBOUNCE: Duration = Duration::from_millis(800);
 
 /// Arka plan iş parçacıklarından UI'ya gelen iletiler.
 enum AppMsg {
     Stop,
+    TogglePause,
+    Clipboard,
+    ShowWindow,
+    TrayQuit,
     CheckDone(Result<Option<ReleaseInfo>, String>),
     DownloadPercent(u64),
     Downloaded(Result<PathBuf, String>),
@@ -78,7 +87,24 @@ pub struct AutoWriterApp {
     overlay: Overlay,
     /// Uygulama yaşadıkça kısayol kayıtlı kalır; düşünce kaydı kaldırılır.
     hotkey: Option<HotkeyHandle>,
+    /// Kaydedilemeyen kısayollar (uyarı için).
+    missing_hotkeys: Vec<HotkeyAction>,
+    /// Ayarlarda kısayol yakalanıyor; genel kısayollar askıda.
+    capturing_shortcut: bool,
+    /// "Kapatınca tepsiye küçült" açıkken tepsi simgesi.
+    tray: Option<Tray>,
+    /// Son duraklamanın zamanı (bkz. `RESUME_DEBOUNCE`).
+    paused_at: Option<Instant>,
     cancel: Arc<AtomicBool>,
+    /// Bekleyen duraklatma isteği (`PauseReason::code`); 0 = yok.
+    pause: Arc<AtomicU8>,
+    /// Yazma iş parçacığı çalışıyor mu; kısayol iş parçacığı okur.
+    typing_active: Arc<AtomicBool>,
+    /// Süren çalıştırmanın işteki başlangıcı ve işin toplam karakteri.
+    progress_offset: usize,
+    progress_total: usize,
+    /// Son bilinen tahmini kalan süre (duraklatılmış kart için).
+    last_remaining: Option<Duration>,
     own_hwnd: isize,
     msg_tx: Sender<AppMsg>,
     msg_rx: Receiver<AppMsg>,
@@ -98,6 +124,7 @@ impl AutoWriterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = cc.egui_ctx.clone();
         let settings = settings::load_from(SETTINGS_PATH);
+        shortcuts::set_current(settings.shortcuts);
         let focus = FocusTracker::new();
         let overlay = Overlay::new();
         apply_appearance(&ctx, &settings, &overlay);
@@ -117,28 +144,62 @@ impl AutoWriterApp {
         }
 
         let cancel = Arc::new(AtomicBool::new(false));
+        let pause = Arc::new(AtomicU8::new(0));
+        let typing_active = Arc::new(AtomicBool::new(false));
         let (msg_tx, msg_rx) = mpsc::channel();
         let mut flow = Flow::new();
 
         let hotkey = {
             let cancel = Arc::clone(&cancel);
+            let pause = Arc::clone(&pause);
+            let active = Arc::clone(&typing_active);
             let tx = msg_tx.clone();
             let ctx = ctx.clone();
             // Yalnızca bayrak + ileti + uyandırma: tutamaca dokunma (kendini join).
-            spawn_stop_hotkey(move || {
-                cancel.store(true, Ordering::Relaxed);
-                let _ = tx.send(AppMsg::Stop);
+            // Hook'lardan da çağrılır; hızlı dönmeli.
+            spawn_hotkeys(settings.shortcuts, move |event| {
+                let request_pause = |reason: PauseReason| {
+                    let _ = pause.compare_exchange(
+                        0,
+                        reason.code(),
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                };
+                match event {
+                    HotkeyEvent::Stop => {
+                        cancel.store(true, Ordering::Relaxed);
+                        let _ = tx.send(AppMsg::Stop);
+                    }
+                    // Yazma sürerken bayrak doğrudan kurulur (arayüz gecikse de
+                    // tuşlar hemen durur); iş parçacığı Paused bildirir.
+                    HotkeyEvent::TogglePause if active.load(Ordering::Relaxed) => {
+                        request_pause(PauseReason::Request);
+                    }
+                    HotkeyEvent::TogglePause => {
+                        let _ = tx.send(AppMsg::TogglePause);
+                    }
+                    HotkeyEvent::Clipboard => {
+                        let _ = tx.send(AppMsg::Clipboard);
+                    }
+                    HotkeyEvent::UserInput => {
+                        if active.load(Ordering::Relaxed) {
+                            request_pause(PauseReason::UserInput);
+                        }
+                    }
+                }
                 ctx.request_repaint();
             })
             .ok()
         };
+        let missing_hotkeys = missing(hotkey.as_ref().map(|h| h.registered));
         let mut error_status = None;
-        if hotkey.is_none() {
-            flow.status = i18n::hotkey_in_use(HOTKEY_STOP_LABEL);
+        if let Some(label) = missing_label(&missing_hotkeys) {
+            flow.status = i18n::hotkey_in_use(&label);
             error_status = Some(flow.status.clone());
         }
 
-        Self {
+        let mut app = Self {
             ctx,
             flow,
             error_status,
@@ -147,7 +208,16 @@ impl AutoWriterApp {
             focus,
             overlay,
             hotkey,
+            missing_hotkeys,
+            capturing_shortcut: false,
+            tray: None,
+            paused_at: None,
             cancel,
+            pause,
+            typing_active,
+            progress_offset: 0,
+            progress_total: 0,
+            last_remaining: None,
             own_hwnd,
             msg_tx,
             msg_rx,
@@ -159,6 +229,110 @@ impl AutoWriterApp {
             settings_open: false,
             about_open: false,
             panel: PanelState::default(),
+        };
+        app.sync_tray(false);
+        app
+    }
+
+    // --- Tepsi ------------------------------------------------------------
+
+    /// Ayara göre tepsi simgesini ekler/kaldırır; `rebuild` ise (dil, palet,
+    /// kısayol değişti) yeniden oluşturur.
+    fn sync_tray(&mut self, rebuild: bool) {
+        if !self.settings.close_to_tray {
+            self.tray = None;
+            return;
+        }
+        if self.tray.is_some() && !rebuild {
+            return;
+        }
+        self.tray = None; // önce eskisi kaldırılır
+        let size = window::small_icon_size();
+        let primary = theme::colors_for(self.settings.palette, false).primary;
+        let icon = app_icon::render(primary, size);
+        let texts = TrayTexts {
+            tooltip: APP_NAME.to_string(),
+            show: i18n::t(i18n::K::TrayShow).to_string(),
+            clipboard: format!(
+                "{}\t{}",
+                i18n::t(i18n::K::TrayClipboard),
+                shortcuts::label(HotkeyAction::Clipboard)
+            ),
+            quit: i18n::t(i18n::K::TrayQuit).to_string(),
+        };
+        let tx = self.msg_tx.clone();
+        let ctx = self.ctx.clone();
+        self.tray = tray::spawn(
+            TrayIcon {
+                rgba: icon.rgba,
+                width: icon.width,
+                height: icon.height,
+            },
+            texts,
+            move |e| {
+                let _ = tx.send(match e {
+                    TrayEvent::Show => AppMsg::ShowWindow,
+                    TrayEvent::Clipboard => AppMsg::Clipboard,
+                    TrayEvent::Quit => AppMsg::TrayQuit,
+                });
+                ctx.request_repaint();
+            },
+        );
+    }
+
+    fn show_window(&self) {
+        self.ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        self.ctx
+            .send_viewport_cmd(ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    // --- Kısayollar -------------------------------------------------------
+
+    fn type_clipboard(&mut self) {
+        let text = clipboard::read_text().unwrap_or_default();
+        if !self.flow.is_busy() {
+            self.last_remaining = None;
+        }
+        let effects = self.flow.run_now(&text, self.settings.expand_tabs);
+        self.apply(effects);
+    }
+
+    /// Kısayollar değiştiyse yeniden kaydeder ve uyarıyı günceller.
+    fn apply_shortcuts(&mut self, old: shortcuts::Shortcuts) {
+        if old == self.settings.shortcuts {
+            return;
+        }
+        shortcuts::set_current(self.settings.shortcuts);
+        if let Some(h) = &mut self.hotkey {
+            self.missing_hotkeys = missing(Some(h.apply(self.settings.shortcuts)));
+        }
+        // Tepsi menüsü panodan yaz kısayolunu gösterir.
+        self.sync_tray(true);
+        if !self.flow.is_busy() {
+            self.flow.status = match missing_label(&self.missing_hotkeys) {
+                Some(label) => {
+                    let warn = i18n::hotkey_in_use(&label);
+                    self.error_status = Some(warn.clone());
+                    warn
+                }
+                None => i18n::t(i18n::K::Ready).to_string(),
+            };
+        }
+    }
+
+    /// Ayarlarda kısayol yakalanırken genel kısayollar askıya alınır.
+    fn set_capturing(&mut self, capturing: bool) {
+        if capturing == self.capturing_shortcut {
+            return;
+        }
+        self.capturing_shortcut = capturing;
+        if let Some(h) = &self.hotkey {
+            if capturing {
+                h.suspend();
+            } else {
+                h.resume();
+            }
         }
     }
 
@@ -176,23 +350,54 @@ impl AutoWriterApp {
                     self.overlay.hide();
                     self.next_tick = None;
                 }
-                Effect::StartTyping(text) => self.start_typing(text),
+                Effect::StartTyping {
+                    text,
+                    offset,
+                    total,
+                } => self.start_typing(text, offset, total),
+                Effect::RequestPause => {
+                    let _ = self.pause.compare_exchange(
+                        0,
+                        PauseReason::Request.code(),
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
+                Effect::ShowPaused { done, total } => {
+                    // Geri sayım durur; kart kaybolmaz, "Duraklatıldı" olarak kalır.
+                    self.next_tick = None;
+                    self.paused_at = Some(Instant::now());
+                    let remaining = self
+                        .last_remaining
+                        .unwrap_or_else(|| self.rough_remaining(total.saturating_sub(done)));
+                    self.overlay.show_progress(done, total, remaining, true);
+                }
                 Effect::Cancel => self.cancel.store(true, Ordering::Relaxed),
                 Effect::Quit => self.quit(),
             }
         }
     }
 
-    fn start_typing(&mut self, text: String) {
+    fn rough_remaining(&self, chars: usize) -> Duration {
+        Duration::from_secs_f64(chars as f64 / f64::from(self.settings.cps.max(1)))
+    }
+
+    /// `text`: işin `offset`. karakterinden sonrası; `total`: işin tamamı.
+    fn start_typing(&mut self, text: String, offset: usize, total: usize) {
+        self.cancel.store(false, Ordering::Relaxed);
+        self.pause.store(0, Ordering::Relaxed);
+        self.typing_active.store(true, Ordering::Relaxed);
         if let Some(h) = &self.hotkey {
             h.arm();
         }
-        self.cancel.store(false, Ordering::Relaxed);
         self.focus.lock_target();
-        let total = text.chars().count();
+        self.progress_offset = offset;
+        self.progress_total = total;
         // İlk kart için kaba tahmin; gerçek tablo yazma iş parçacığından gelir.
-        let rough = Duration::from_secs_f64(total as f64 / f64::from(self.settings.cps.max(1)));
-        self.set_progress(0, total, rough);
+        let rough = self
+            .last_remaining
+            .unwrap_or_else(|| self.rough_remaining(total - offset));
+        self.set_progress(offset, total, rough);
 
         let layout_klid = self.settings.klid_for(&self.settings.target_layout);
         let opts = TypingOptions {
@@ -204,11 +409,12 @@ impl AutoWriterApp {
         let focus_ok: Arc<dyn Fn() -> bool + Send + Sync> =
             Arc::new(move || focus.is_target_focused());
         let cancel = Arc::clone(&self.cancel);
+        let pause = Arc::clone(&self.pause);
         let (tx, rx) = mpsc::channel();
         let wake = RepaintOnDrop(self.ctx.clone());
         std::thread::spawn(move || {
             let _wake = wake;
-            run_typing(text, layout_klid, opts, cancel, focus_ok, tx);
+            run_typing(text, layout_klid, opts, cancel, pause, focus_ok, tx);
         });
         self.typing_rx = Some(rx);
     }
@@ -217,8 +423,9 @@ impl AutoWriterApp {
         if total == 0 {
             return;
         }
+        self.last_remaining = Some(remaining);
         // Sayaç ve kalan süre ekrandaki kartta; durum satırı kısa kalır.
-        self.overlay.show_progress(done, total, remaining);
+        self.overlay.show_progress(done, total, remaining, false);
         // Durdurma/kapatma isteğinden sonra "Durduruluyor..." yazısı ezilmesin.
         if !self.cancel.load(Ordering::Relaxed) {
             self.flow.status = format!("{}…", i18n::t(i18n::K::Typing));
@@ -230,6 +437,7 @@ impl AutoWriterApp {
             return;
         };
         let mut finished = None;
+        let mut paused = None;
         let mut latest = None;
         loop {
             match rx.try_recv() {
@@ -246,6 +454,10 @@ impl AutoWriterApp {
                     finished = Some((ok, message, cancelled));
                     break;
                 }
+                Ok(TypingEvent::Paused { done, reason }) => {
+                    paused = Some((done, reason));
+                    break;
+                }
                 Err(TryRecvError::Empty) => break,
                 // Finished gelmeden kanal kapandı: yazma iş parçacığı panikledi.
                 Err(TryRecvError::Disconnected) => {
@@ -254,22 +466,35 @@ impl AutoWriterApp {
                 }
             }
         }
-        if let Some((done, total, remaining)) = latest {
-            self.set_progress(done, total, remaining);
+        if let Some((done, _, remaining)) = latest {
+            self.set_progress(self.progress_offset + done, self.progress_total, remaining);
+        }
+        if let Some((done, reason)) = paused {
+            self.end_typing_thread();
+            let effects = self.flow.paused(done, reason);
+            self.apply(effects);
         }
         if let Some((ok, message, cancelled)) = finished {
             self.finish_typing(ok, message, cancelled);
         }
     }
 
-    fn finish_typing(&mut self, ok: bool, message: String, cancelled: bool) {
+    /// Yazma iş parçacığı (bitiş ya da duraklama ile) sona erdi.
+    fn end_typing_thread(&mut self) {
+        self.typing_active.store(false, Ordering::Relaxed);
         if let Some(h) = &self.hotkey {
             h.disarm();
         }
         self.typing_rx = None;
+        self.pause.store(0, Ordering::Relaxed);
+        self.focus.release_target();
+    }
+
+    fn finish_typing(&mut self, ok: bool, message: String, cancelled: bool) {
+        self.end_typing_thread();
         self.overlay.hide();
         self.cancel.store(false, Ordering::Relaxed);
-        self.focus.release_target();
+        self.last_remaining = None;
         let effects = self.flow.finished(ok, message.clone(), cancelled);
         let quitting = effects.contains(&Effect::Quit);
         if !quitting && !ok && !cancelled {
@@ -291,6 +516,13 @@ impl AutoWriterApp {
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if self.tray.is_some() {
+                // Tepsiye küçült: uygulama (kısayollar, yazma) çalışmaya devam eder.
+                self.close_settings();
+                self.about_open = false;
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                return;
+            }
             let effects = self.flow.close();
             self.apply(effects);
         }
@@ -464,6 +696,22 @@ impl AutoWriterApp {
                     let effects = self.flow.stop();
                     self.apply(effects);
                 }
+                AppMsg::TogglePause => {
+                    let just_paused = self.flow.is_paused()
+                        && self
+                            .paused_at
+                            .is_some_and(|t| t.elapsed() < RESUME_DEBOUNCE);
+                    if !just_paused {
+                        let effects = self.flow.toggle_pause();
+                        self.apply(effects);
+                    }
+                }
+                AppMsg::Clipboard => self.type_clipboard(),
+                AppMsg::ShowWindow => self.show_window(),
+                AppMsg::TrayQuit => {
+                    let effects = self.flow.close();
+                    self.apply(effects);
+                }
                 AppMsg::CheckDone(result) => self.on_check_done(result),
                 AppMsg::DownloadPercent(p) => {
                     self.update.view = UpdateView::Working(Self::downloading_text(p));
@@ -476,11 +724,22 @@ impl AutoWriterApp {
     fn handle_action(&mut self, action: Action) {
         match action {
             Action::Run => {
-                let effects = self.flow.run(&self.text);
+                if !self.flow.is_busy() {
+                    self.last_remaining = None;
+                }
+                let effects = self.flow.run(&self.text, self.settings.expand_tabs);
                 self.apply(effects);
             }
             Action::Stop => {
                 let effects = self.flow.stop();
+                self.apply(effects);
+            }
+            Action::Pause => {
+                let effects = self.flow.pause();
+                self.apply(effects);
+            }
+            Action::Resume => {
+                let effects = self.flow.resume();
                 self.apply(effects);
             }
             // Ana ekrandaki değişiklikler yalnızca kaydedilir; görünüm değişmez.
@@ -503,6 +762,7 @@ impl AutoWriterApp {
     fn close_settings(&mut self) {
         self.settings_open = false;
         self.panel = PanelState::default();
+        self.set_capturing(false);
     }
 
     /// Ana pencereye bağlı yerel ileti kutusu; basılan düğmenin kimliğini döner.
@@ -534,16 +794,36 @@ fn set_window_icon(ctx: &egui::Context, palette: PaletteId) {
     ctx.send_viewport_cmd(ViewportCommand::Icon(Some(Arc::new(icon))));
 }
 
+/// Kaydı başarısız eylemler; `None` = kısayol iş parçacığı hiç kurulamadı.
+fn missing(registered: Option<[bool; 3]>) -> Vec<HotkeyAction> {
+    let r = registered.unwrap_or([false; 3]);
+    HotkeyAction::ALL
+        .into_iter()
+        .filter(|a| !r[a.index()])
+        .collect()
+}
+
+/// Kaydedilemeyen kısayolların etiketleri: "F9, F10".
+fn missing_label(actions: &[HotkeyAction]) -> Option<String> {
+    (!actions.is_empty()).then(|| {
+        actions
+            .iter()
+            .map(|&a| shortcuts::label(a))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
 /// Boşta durum satırını geçerli dilde yeniden kurar; (durum, hata işareti) döner.
 /// Kısayol kaydı başarısızsa uyarı, değilse "Hazır" gösterilir; eski duruma eşit
 /// bayat hata işareti temizlenir.
 fn refresh_idle_status(
-    hotkey_missing: bool,
+    missing_hotkey: Option<&str>,
     status: &str,
     error: Option<String>,
 ) -> (String, Option<String>) {
-    if hotkey_missing && error.as_deref() == Some(status) {
-        let warn = i18n::hotkey_in_use(HOTKEY_STOP_LABEL);
+    if let Some(label) = missing_hotkey.filter(|_| error.as_deref() == Some(status)) {
+        let warn = i18n::hotkey_in_use(label);
         return (warn.clone(), Some(warn));
     }
     let error = error.filter(|e| e != status);
@@ -565,7 +845,7 @@ fn open_url(url: &str) {
 }
 
 impl eframe::App for AutoWriterApp {
-    /// Pencere simge durumundayken de çağrılır: yazma bitişi, F10 ve
+    /// Pencere simge durumundayken de çağrılır: yazma bitişi, F9/F10 ve
     /// güncelleme iletileri arayüz gizliyken de işlenir.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_close_request(ctx);
@@ -604,6 +884,7 @@ impl eframe::App for AutoWriterApp {
                 settings: &mut self.settings,
                 status: &self.flow.status,
                 busy: self.flow.is_busy(),
+                paused: self.flow.is_paused(),
                 tone: if self.error_status.as_deref() == Some(self.flow.status.as_str()) {
                     StatusTone::Error
                 } else if self.flow.is_busy() {
@@ -627,15 +908,27 @@ impl eframe::App for AutoWriterApp {
         }
         if self.settings_open {
             let old_lang = self.settings.language;
-            let result = settings_panel::show(ui.ctx(), &mut self.settings, &mut self.panel);
+            let old_palette = self.settings.palette;
+            let old_shortcuts = self.settings.shortcuts;
+            let result = settings_panel::show(
+                ui.ctx(),
+                &mut self.settings,
+                &mut self.panel,
+                &self.missing_hotkeys,
+            );
+            self.set_capturing(result.capturing);
             if result.changed {
                 self.handle_action(Action::SettingsChanged);
                 // Görünüm (tema/dil/vurgu) yalnızca ayarlar panelinden değişir.
                 apply_appearance(&self.ctx, &self.settings, &self.overlay);
+                self.apply_shortcuts(old_shortcuts);
+                let rebuild =
+                    old_lang != self.settings.language || old_palette != self.settings.palette;
+                self.sync_tray(rebuild);
                 if old_lang != self.settings.language && !self.flow.is_busy() {
                     // Bekleyen durum satırını yeni dilde yeniden kur.
                     let (status, error) = refresh_idle_status(
-                        self.hotkey.is_none(),
+                        missing_label(&self.missing_hotkeys).as_deref(),
                         &self.flow.status,
                         self.error_status.take(),
                     );
@@ -662,18 +955,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_lists_failed_registrations() {
+        assert_eq!(missing(Some([true, true, true])), vec![]);
+        assert_eq!(
+            missing(Some([true, false, true])),
+            vec![HotkeyAction::Pause]
+        );
+        assert_eq!(missing(None).len(), 3);
+        assert_eq!(missing_label(&[]), None);
+    }
+
+    #[test]
     fn refresh_status_rebuilds_ready_and_clears_stale_error() {
-        let (st, err) = refresh_idle_status(false, "eski", Some("eski".into()));
+        let (st, err) = refresh_idle_status(None, "eski", Some("eski".into()));
         assert_eq!(st, i18n::t(i18n::K::Ready));
         assert_eq!(err, None);
-        let (_, err) = refresh_idle_status(false, "x", Some("başka".into()));
+        let (_, err) = refresh_idle_status(None, "x", Some("başka".into()));
         assert_eq!(err.as_deref(), Some("başka"));
     }
 
     #[test]
     fn refresh_status_rebuilds_hotkey_warning() {
-        let (st, err) = refresh_idle_status(true, "eski", Some("eski".into()));
-        assert_eq!(st, i18n::hotkey_in_use(HOTKEY_STOP_LABEL));
+        let (st, err) = refresh_idle_status(Some("F10"), "eski", Some("eski".into()));
+        assert_eq!(st, i18n::hotkey_in_use("F10"));
         assert_eq!(err, Some(st));
     }
 }
