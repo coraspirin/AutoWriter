@@ -121,6 +121,11 @@ texts! {
         "Minimize to tray: closing the window keeps the app running in the system tray, so shortcuts keep working. Click the tray icon to open the window; quit from its right-click menu."
     ),
     Done => ("Yazma işlemi tamamlandı", "Typing finished"),
+    NotifyLabel => ("Bitince bildir:", "Notify when done:"),
+    NotifyTooltip => (
+        "Açık: 10 saniyeden uzun süren bir yazma bitince Windows bildirimi gösterilir (sesli). Bildirime tıklayınca pencere açılır.",
+        "On: when typing that took longer than 10 seconds finishes, a Windows notification is shown (with sound). Click it to open the window."
+    ),
     // Ayarlar paneli
     Settings => ("Ayarlar", "Settings"),
     Close => ("Kapat", "Close"),
@@ -268,6 +273,16 @@ pub fn remaining(secs: u64) -> String {
         format!("~{s} {su}")
     } else {
         format!("~{m} {mu} {s} {su}")
+    }
+}
+
+/// Bitiş bildirimi: "1250 karakter yazıldı (3 dk 12 sn)."
+pub fn notify_body(chars: usize, secs: u64) -> String {
+    let dur = remaining(secs);
+    let dur = dur.trim_start_matches('~');
+    match lang() {
+        Lang::Tr => format!("{chars} karakter yazıldı ({dur})."),
+        Lang::En => format!("{chars} characters typed ({dur})."),
     }
 }
 

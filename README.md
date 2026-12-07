@@ -13,6 +13,7 @@ Girilen metni, odaktaki pencereye klavyeden yazılıyormuş gibi gönderen Windo
 - **F9** yazmayı duraklatır / devam ettirir. Devam edilince 4 saniyelik geri sayımın ardından kalınan karakterden sürer. Duraklatılmışken sağ alttaki kart "Duraklatıldı" olarak ekranda kalır.
 - Yazma sürerken hedef pencere odağı kaybederse ya da kullanıcı gerçek bir tuşa basar / tıklarsa yazma otomatik duraklatılır; böylece kullanıcının tuşları (ör. basılı Ctrl) yazılan metne karışmaz.
 - Metin alanının sağ üst köşesindeki süpürge simgesi metni temizler; temizlendikten sonra 5 saniye boyunca aynı yerde **Geri al** düğmesi görünür.
+- **Bitince bildir** (Ayarlar, varsayılan açık): 10 saniyeden uzun süren bir yazma bitince sesli Windows bildirimi gösterilir; bildirime tıklayınca pencere açılır.
 - **Tab → boşluk** (Ayarlar): açıkken metindeki Tab'lar 4 sütunluk hizaya göre boşluğa çevrilir; kapalıyken Tab tuşu gönderilir ve girintiyi hedef editör belirler.
 - **Hedef klavye**: yazılacak uygulamanın klavye düzenine göre karakterler gönderilir (otomatik algılama veya elle seçim).
 - **Otomatik girinti temizleme**: hedef editör satır başında kendiliğinden girinti ekliyorsa, bu girintiler temizlenerek metnin aslına uygun yazılması sağlanır. Ayarlardan kapatılabilir.

@@ -1,5 +1,5 @@
 //! Sistem tepsisi simgesi: kendi iş parçacığında gizli pencere + Shell_NotifyIcon.
-//! Sol tık pencereyi gösterir; sağ tık menü açar.
+//! Sol tık pencereyi gösterir; sağ tık menü açar. `notify` bildirim balonu gösterir.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,7 +15,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -31,6 +32,10 @@ pub enum TrayEvent {
     Show,
     Clipboard,
     Quit,
+    /// Bildirim balonuna tıklandı.
+    NotificationClicked,
+    /// Bildirim balonu kapandı ya da zaman aşımına uğradı.
+    NotificationClosed,
 }
 
 /// Menü ve ipucu metinleri (geçerli dilde).
@@ -52,7 +57,28 @@ pub struct TrayIcon {
 /// Düşünce simge kaldırılır ve iş parçacığı biter.
 pub struct Tray {
     thread_id: u32,
+    hwnd: isize,
     thread: Option<JoinHandle<()>>,
+}
+
+impl Tray {
+    /// Windows bildirimi (sesli) gösterir; tıklanınca `NotificationClicked`.
+    pub fn notify(&self, title: &str, body: &str) {
+        let data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: HWND(self.hwnd as *mut _),
+            uID: ICON_ID,
+            uFlags: NIF_INFO,
+            szInfo: wide_fixed(body),
+            szInfoTitle: wide_fixed(title),
+            dwInfoFlags: NIIF_INFO,
+            ..Default::default()
+        };
+        // SAFETY: pencere, `Tray` yaşadıkça tepsi iş parçacığında var olur.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
 }
 
 impl Drop for Tray {
@@ -92,11 +118,12 @@ pub fn spawn(
     texts: TrayTexts,
     on_event: impl Fn(TrayEvent) + Send + 'static,
 ) -> Option<Tray> {
-    let (tx, rx) = mpsc::channel::<Option<u32>>();
+    let (tx, rx) = mpsc::channel::<Option<(u32, isize)>>();
     let thread = std::thread::spawn(move || run(tx, icon, texts, on_event));
     match rx.recv() {
-        Ok(Some(thread_id)) => Some(Tray {
+        Ok(Some((thread_id, hwnd))) => Some(Tray {
             thread_id,
+            hwnd,
             thread: Some(thread),
         }),
         _ => {
@@ -222,6 +249,8 @@ unsafe extern "system" fn wnd_proc(
         match lparam.0 as u32 & 0xFFFF {
             WM_LBUTTONUP | WM_LBUTTONDBLCLK => emit(TrayEvent::Show),
             WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
+            NIN_BALLOONUSERCLICK => emit(TrayEvent::NotificationClicked),
+            NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => emit(TrayEvent::NotificationClosed),
             _ => {}
         }
         return LRESULT(0);
@@ -239,7 +268,7 @@ unsafe extern "system" fn wnd_proc(
 }
 
 fn run(
-    ready: mpsc::Sender<Option<u32>>,
+    ready: mpsc::Sender<Option<(u32, isize)>>,
     icon: TrayIcon,
     texts: TrayTexts,
     on_event: impl Fn(TrayEvent) + 'static,
@@ -308,7 +337,7 @@ fn run(
                 data,
             })
         });
-        let _ = ready.send(Some(GetCurrentThreadId()));
+        let _ = ready.send(Some((GetCurrentThreadId(), hwnd.0 as isize)));
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {

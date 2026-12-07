@@ -6,7 +6,7 @@ use winreg::RegKey;
 
 use crate::config::{
     CLEAR_AUTO_INDENT_DEFAULT, EXPAND_TABS_DEFAULT, FALLBACK_LAYOUT, LEGACY_LAYOUT_KEYS,
-    SAFE_PROFILE, TARGET_LAYOUT_AUTO, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
+    NOTIFY_DONE_DEFAULT, SAFE_PROFILE, TARGET_LAYOUT_AUTO, TARGET_LAYOUT_DEFAULT, TYPE_CPS_MIN,
 };
 use crate::i18n::{system_lang, Lang};
 use crate::shortcuts::{HotkeyAction, Shortcut, Shortcuts};
@@ -104,6 +104,8 @@ pub struct Settings {
     pub shortcuts: Shortcuts,
     /// Pencere kapatılınca uygulama tepside çalışmaya devam etsin mi.
     pub close_to_tray: bool,
+    /// Uzun yazma bitince Windows bildirimi gösterilsin mi.
+    pub notify_done: bool,
 }
 
 impl Default for Settings {
@@ -121,6 +123,7 @@ impl Default for Settings {
             custom_layouts: default_layouts(),
             shortcuts: Shortcuts::default(),
             close_to_tray: false,
+            notify_done: NOTIFY_DONE_DEFAULT,
         }
     }
 }
@@ -299,6 +302,9 @@ pub fn load_from(path: &str) -> Settings {
     if let Some(b) = read_bool(&key, "close_to_tray") {
         s.close_to_tray = b;
     }
+    if let Some(b) = read_bool(&key, "notify_done") {
+        s.notify_done = b;
+    }
     s.shortcuts = read_shortcuts(&key);
     if let Some(l) = read_layout(&key, &mut s.custom_layouts) {
         s.target_layout = l;
@@ -331,6 +337,7 @@ pub fn save_to(path: &str, s: &Settings) {
         "close_to_tray",
         &if s.close_to_tray { "true" } else { "false" },
     );
+    let _ = key.set_value("notify_done", &if s.notify_done { "true" } else { "false" });
     for (a, name) in HotkeyAction::ALL.into_iter().zip(HOTKEY_KEYS) {
         let _ = key.set_value(name, &s.shortcuts.get(a).label());
     }
@@ -383,6 +390,7 @@ mod tests {
             custom_layouts: default_layouts(),
             shortcuts: Shortcuts::default(),
             close_to_tray: false,
+            notify_done: true,
         }
     }
 
@@ -464,6 +472,7 @@ mod tests {
         let s = Settings {
             shortcuts: sc,
             close_to_tray: true,
+            notify_done: false,
             ..defaults()
         };
         save_to(TEST_PATH, &s);

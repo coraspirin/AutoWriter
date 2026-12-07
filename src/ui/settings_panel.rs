@@ -412,6 +412,7 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
         t(K::SpeedLimitLabel),
         t(K::TabsLabel),
         t(K::CloseLabel),
+        t(K::NotifyLabel),
     ];
     let label_w = labels
         .iter()
@@ -518,6 +519,16 @@ fn general_section(ui: &mut Ui, settings: &mut Settings) -> bool {
         });
         changed |= inner.inner;
         inner.response.on_hover_text(t(K::CloseTooltip));
+    });
+    row(ui, labels[7], &mut |ui| {
+        let w = ((content_w - GAP) / 2.0).floor();
+        let inner = ui.scope(|ui| {
+            chip_row(ui, &mut settings.notify_done, &[true, false], w, |on| {
+                t(if on { K::TabsOn } else { K::TabsOff }).to_string()
+            })
+        });
+        changed |= inner.inner;
+        inner.response.on_hover_text(t(K::NotifyTooltip));
     });
 
     if matches!(settings.speed_limit, SpeedLimit::Fast | SpeedLimit::Turbo) {

@@ -18,7 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{
-    APP_NAME, APP_VERSION, SAFE_PROFILE, UPDATE_CHECK_DELAY, UPDATE_CHECK_INTERVAL, WINDOW_TITLE,
+    APP_NAME, APP_VERSION, NOTIFY_MIN_DURATION, SAFE_PROFILE, UPDATE_CHECK_DELAY,
+    UPDATE_CHECK_INTERVAL, WINDOW_TITLE,
 };
 use crate::flow::{Effect, Flow, Phase};
 use crate::focus::FocusTracker;
@@ -43,6 +44,8 @@ const RELEASE_NOTES_MAX_CHARS: usize = 800;
 /// yok sayılır: değiştiricili bir kısayolun (ör. Ctrl+P) Ctrl'si yazmayı zaten
 /// duraklatmıştır; P aynı basışın parçasıdır, devam isteği değildir.
 const RESUME_DEBOUNCE: Duration = Duration::from_millis(800);
+/// Geçici bildirim simgesinin en uzun ömrü (balon kapanınca daha önce kalkar).
+const NOTIFY_TRAY_LIFETIME: Duration = Duration::from_secs(30);
 
 /// Arka plan iş parçacıklarından UI'ya gelen iletiler.
 enum AppMsg {
@@ -51,6 +54,8 @@ enum AppMsg {
     Clipboard,
     ShowWindow,
     TrayQuit,
+    NotificationClicked,
+    NotificationClosed,
     CheckDone(Result<Option<ReleaseInfo>, String>),
     DownloadPercent(u64),
     Downloaded(Result<PathBuf, String>),
@@ -93,6 +98,10 @@ pub struct AutoWriterApp {
     capturing_shortcut: bool,
     /// "Kapatınca tepsiye küçült" açıkken tepsi simgesi.
     tray: Option<Tray>,
+    /// Tepsi kapalıyken bildirim için geçici simge ve kaldırılma zamanı.
+    notify_tray: Option<(Tray, Instant)>,
+    /// İşin (ilk çalıştırmanın) başladığı an; bitiş bildirimi için.
+    job_started: Option<Instant>,
     /// Son duraklamanın zamanı (bkz. `RESUME_DEBOUNCE`).
     paused_at: Option<Instant>,
     cancel: Arc<AtomicBool>,
@@ -211,6 +220,8 @@ impl AutoWriterApp {
             missing_hotkeys,
             capturing_shortcut: false,
             tray: None,
+            notify_tray: None,
+            job_started: None,
             paused_at: None,
             cancel,
             pause,
@@ -247,6 +258,10 @@ impl AutoWriterApp {
             return;
         }
         self.tray = None; // önce eskisi kaldırılır
+        self.tray = self.spawn_tray();
+    }
+
+    fn spawn_tray(&self) -> Option<Tray> {
         let size = window::small_icon_size();
         let primary = theme::colors_for(self.settings.palette, false).primary;
         let icon = app_icon::render(primary, size);
@@ -262,7 +277,7 @@ impl AutoWriterApp {
         };
         let tx = self.msg_tx.clone();
         let ctx = self.ctx.clone();
-        self.tray = tray::spawn(
+        tray::spawn(
             TrayIcon {
                 rgba: icon.rgba,
                 width: icon.width,
@@ -274,10 +289,36 @@ impl AutoWriterApp {
                     TrayEvent::Show => AppMsg::ShowWindow,
                     TrayEvent::Clipboard => AppMsg::Clipboard,
                     TrayEvent::Quit => AppMsg::TrayQuit,
+                    TrayEvent::NotificationClicked => AppMsg::NotificationClicked,
+                    TrayEvent::NotificationClosed => AppMsg::NotificationClosed,
                 });
                 ctx.request_repaint();
             },
-        );
+        )
+    }
+
+    /// Uzun bir yazma başarıyla bitince Windows bildirimi gösterir. Tepsi
+    /// simgesi yoksa bildirim süresince geçici bir simge eklenir.
+    fn notify_done(&mut self, chars: usize) {
+        let Some(started) = self.job_started.take() else {
+            return;
+        };
+        let elapsed = started.elapsed();
+        if !self.settings.notify_done || elapsed < NOTIFY_MIN_DURATION {
+            return;
+        }
+        let title = i18n::t(i18n::K::Done);
+        let body = i18n::notify_body(chars, elapsed.as_secs());
+        if let Some(tray) = &self.tray {
+            tray.notify(title, &body);
+            return;
+        }
+        self.notify_tray = None;
+        if let Some(tray) = self.spawn_tray() {
+            tray.notify(title, &body);
+            self.notify_tray = Some((tray, Instant::now() + NOTIFY_TRAY_LIFETIME));
+            self.ctx.request_repaint_after(NOTIFY_TRAY_LIFETIME);
+        }
     }
 
     fn show_window(&self) {
@@ -391,6 +432,9 @@ impl AutoWriterApp {
             h.arm();
         }
         self.focus.lock_target();
+        if offset == 0 {
+            self.job_started = Some(Instant::now());
+        }
         self.progress_offset = offset;
         self.progress_total = total;
         // İlk kart için kaba tahmin; gerçek tablo yazma iş parçacığından gelir.
@@ -495,12 +539,17 @@ impl AutoWriterApp {
         self.overlay.hide();
         self.cancel.store(false, Ordering::Relaxed);
         self.last_remaining = None;
+        let chars = self.progress_total;
         let effects = self.flow.finished(ok, message.clone(), cancelled);
         let quitting = effects.contains(&Effect::Quit);
         if !quitting && !ok && !cancelled {
             self.error_status = Some(self.flow.status.clone());
         }
         self.apply(effects);
+        if ok && !quitting {
+            self.notify_done(chars);
+        }
+        self.job_started = None;
         if !quitting && !ok && !cancelled {
             self.message_box(APP_NAME, &message, MB_OK | MB_ICONERROR);
         }
@@ -708,6 +757,11 @@ impl AutoWriterApp {
                 }
                 AppMsg::Clipboard => self.type_clipboard(),
                 AppMsg::ShowWindow => self.show_window(),
+                AppMsg::NotificationClicked => {
+                    self.notify_tray = None;
+                    self.show_window();
+                }
+                AppMsg::NotificationClosed => self.notify_tray = None,
                 AppMsg::TrayQuit => {
                     let effects = self.flow.close();
                     self.apply(effects);
@@ -853,6 +907,13 @@ impl eframe::App for AutoWriterApp {
         self.poll_typing();
         self.advance_countdown(ctx);
 
+        if let Some((_, until)) = &self.notify_tray {
+            if Instant::now() >= *until {
+                self.notify_tray = None;
+            } else {
+                ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
+            }
+        }
         if let Some(at) = self.update_check_at {
             if Instant::now() >= at {
                 self.update_check_at = None;

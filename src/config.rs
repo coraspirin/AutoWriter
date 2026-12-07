@@ -68,6 +68,12 @@ pub const TAB_WIDTH: usize = 4;
 /// Tab'lari yazmadan once bosluga cevir (kapaliyken Tab tusu gonderilir).
 pub const EXPAND_TABS_DEFAULT: bool = true;
 
+/// Uzun yazma bitince Windows bildirimi goster.
+pub const NOTIFY_DONE_DEFAULT: bool = true;
+
+/// Bu sureden kisa yazmalarda (pencereye donmeden biter) bildirim gosterilmez.
+pub const NOTIFY_MIN_DURATION: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Kod editorlerinin Enter sonrasi ekledigi otomatik girintiyi temizle.
 pub const CLEAR_AUTO_INDENT_DEFAULT: bool = true;
 
